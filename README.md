@@ -430,3 +430,9 @@ docker compose --env-file deploy/chat/.env.local -f deploy/chat/compose.yaml -f 
 このリポジトリの`.github/workflows/deploy.yaml`はmain pushを処理する配置workflowです。文書だけの変更でも実行条件に該当し得るため、作業branchとworkflow条件を確認し、README確認と本番配置承認を分離します。
 
 **관련 소스 / 関連ソース:** [Workflow](.github/workflows/deploy.yaml)
+
+## 서버 이전 준비
+
+ASP.NET Core 채팅 서비스는 독립 MySQL 카탈로그와 Redis ACL을 사용합니다. Core가 확인한 세션, REST 메시지 복구와 STOMP 재접속을 통합 검증했습니다. 이전 환경에서도 실제 Core 세션과 부하에서 같은 경로를 확인합니다.
+
+[서비스 저장소와 공통 개발 문서](https://github.com/KrumiChan/CatPjt-TranslaCat-docs)
