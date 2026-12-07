@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatRoomConfiguration : IEntityTypeConfiguration<ChatRoomEntity>
 {
+    /// <summary>방 유형과 출처, 표시값과 소유자 조회가 사용하는 기존 열과 인덱스를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatRoomEntity> builder)
     {
         builder.ToTable("chat_room");

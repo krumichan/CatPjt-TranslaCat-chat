@@ -27,6 +27,7 @@ public sealed class ChatPushOptions
     public int MaxReceiptAttempts { get; set; } = 96;
     public int ReceiptDelaySeconds { get; set; } = 900;
 
+    /// <summary>활성 푸시의 공개 앱 환경·프로젝트와 작업 한도를 확인한다. 기능이 꺼져 있으면 기본값을 허용한다.</summary>
     public void Validate()
     {
         if (!Enabled)

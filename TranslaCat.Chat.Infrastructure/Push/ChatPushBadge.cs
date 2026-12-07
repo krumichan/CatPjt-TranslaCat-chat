@@ -12,6 +12,7 @@ public static class ChatPushBadge
         return (int)Math.Clamp(total, 0, int.MaxValue);
     }
 
+    /// <summary>알림 요약에서 현재 배지 값을 계산한다. 조회를 사용할 수 없으면 null이며 호출자 취소는 그대로 전파한다.</summary>
     public static async Task<int?> ReadAsync(IChatNotificationStore? notifications, long userId, CancellationToken token)
     {
         if (notifications is null)

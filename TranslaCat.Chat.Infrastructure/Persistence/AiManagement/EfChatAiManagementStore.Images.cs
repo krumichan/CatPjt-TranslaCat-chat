@@ -24,6 +24,7 @@ public sealed partial class EfChatAiManagementStore : IChatAiImageStore
         return ChangeImageAsync(userId, roomId, memberId, kind, null, true, now, cancellationToken);
     }
 
+    // 관리자와 활성 멤버를 확인해 이미지 객체 및 저장 참조를 교체한다. 실패 시 새 객체, 성공 시 이전 객체의 정리를 시도한다.
     private async Task<ChatAiMember> ChangeImageAsync(long userId, long roomId, long memberId, ChatProfileImageKind kind,
         ChatProfileImageUpload? upload, bool delete, DateTime now, CancellationToken token)
     {
@@ -52,6 +53,7 @@ public sealed partial class EfChatAiManagementStore : IChatAiImageStore
             await events.ValidateAvailabilityAsync([intent], token);
             var audit = await AuditAsync(userId, token);
 
+            // 이미지 전체를 먼저 저장해야 DB에 아직 없는 이미지 키를 남기지 않는다.
             if (validated is not null)
             {
                 newKey = ChatProfileImagePolicy.ObjectKey(memberId, false, kind, validated.Extension);
@@ -80,6 +82,7 @@ public sealed partial class EfChatAiManagementStore : IChatAiImageStore
             throw;
         }
 
+        // 성공한 커밋 이후에만 이전 객체를 정리하고 멤버 변경 의도를 전송한다.
         if (objects is not null)
         {
             await ChatProfileImageCleanup.DeleteAsync(objects, oldKey, logger);

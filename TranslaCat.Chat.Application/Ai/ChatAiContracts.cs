@@ -60,6 +60,7 @@ public sealed class ChatAiOptions
     public bool IsConfigured => Enabled && AiBaseUri is { IsAbsoluteUri: true }
         && AiBaseUri.Scheme is "http" or "https" && !string.IsNullOrWhiteSpace(ApiKey);
 
+    /// <summary>AI 실행의 시도·연결·재시도 시간 및 재활성화 설정이 허용 범위인지 확인한다. 잘못된 옵션은 서비스 등록에 실패한다.</summary>
     public void Validate()
     {
         if (AttemptTimeout <= TimeSpan.Zero || AttemptTimeout > TimeSpan.FromSeconds(300)

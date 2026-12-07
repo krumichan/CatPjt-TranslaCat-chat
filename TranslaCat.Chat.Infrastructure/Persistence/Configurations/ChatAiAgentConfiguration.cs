@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatAiAgentConfiguration : IEntityTypeConfiguration<ChatAiAgentEntity>
 {
+    /// <summary>AI 에이전트의 공개 프로필, 페르소나, 활동·삭제 및 감사 필드를 기존 DB 형식에 매핑한다.</summary>
     public void Configure(EntityTypeBuilder<ChatAiAgentEntity> builder)
     {
         builder.ToTable("chat_ai_agent");

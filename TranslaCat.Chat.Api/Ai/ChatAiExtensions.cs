@@ -13,11 +13,13 @@ namespace TranslaCat.Chat.Api.Ai;
 
 public static class ChatAiExtensions
 {
+    /// <summary>검증한 옵션으로 AI 발화 런타임, 전송 클라이언트와 저장소 포트를 등록한다. 워커는 DB·이벤트·사용자 표시 이름 포트가 준비된 경우에만 일을 받는다.</summary>
     public static IServiceCollection AddChatAi(this IServiceCollection services, ChatAiOptions options)
     {
         options.Validate();
         services.AddSingleton(options);
         services.TryAddSingleton<ChatExternalApiCircuitBreaker>();
+        // 공유 런타임 하나에 준비 상태의 증명, 작업 분배와 지연 기능을 연결한다.
         services.AddSingleton(provider => new ChatAiRuntime(provider.GetRequiredService<IServiceScopeFactory>(),
             options, provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<IHostApplicationLifetime>(),
             () =>

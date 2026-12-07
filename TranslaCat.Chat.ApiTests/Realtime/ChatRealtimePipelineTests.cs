@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.ApiTests.Realtime;
 
 public sealed class ChatRealtimePipelineTests
 {
+    // 네이티브 CONNECT가 STOMP 1.2로 협상되고 테스트 이용자의 세션을 등록하는지 확인한다.
     [Fact]
     public async Task Native_CONNECT_receives_negotiated_protocol_and_zero_server_heartbeat()
     {
@@ -22,6 +23,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.NotEmpty(presence.SessionId);
     }
 
+    // 잘못된 인증, 지원하지 않는 버전 또는 연결 전 송신을 거절하고 프레임에 토큰이 되돌아오지 않는지 확인한다.
     [Theory]
     [InlineData("invalid-signature")]
     [InlineData("missing-authorization")]
@@ -33,6 +35,8 @@ public sealed class ChatRealtimePipelineTests
         await using var host = await ChatRealtimeTestHost.StartAsync();
         using var client = await host.OpenAsync();
         var token = host.CreateToken(invalidSignature: failure == "invalid-signature");
+
+        // 같은 연결로 검사하되 실패 조건을 하나씩 적용해 어떤 경우에도 세션이 생성되지 않는지 확인한다.
         var frame = failure switch
         {
             "missing-authorization" => "CONNECT\naccept-version:1.2\n\n\0",
@@ -52,6 +56,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Empty(host.Ports.Sent);
     }
 
+    // UTF-8 문자 중간에서 나뉜 SEND를 복원해 메시지 포트를 한 번 호출하고 이스케이프된 영수증을 반환하는지 확인한다.
     [Fact]
     public async Task Fragmented_SEND_with_utf8_length_calls_message_port_once_and_returns_escaped_receipt()
     {
@@ -62,7 +67,10 @@ public sealed class ChatRealtimePipelineTests
         var frame = $"\nSEND\ndestination:/app/chat/rooms/41/messages\ncontent-type:application/json\ncontent-length:{Encoding.UTF8.GetByteCount(body)}\nreceipt:send\\c1\n\n{body}\0";
 
         // 실행
-        await client.SendAsync(frame, Encoding.UTF8.GetByteCount(frame[..(frame.IndexOf("합성", StringComparison.Ordinal) + 1)]) - 1);
+        // 프레임의 첫 한글 문자가 완성되기 전 바이트에서 끊어 재조립과 content-length 계약을 함께 검사한다.
+        await client.SendAsync(
+            frame,
+            Encoding.UTF8.GetByteCount(frame[..(frame.IndexOf("합성", StringComparison.Ordinal) + 1)]) - 1);
         var response = await client.ReceiveAsync();
 
         // 검증: 단순 transport 수신 확인이며 실제 DB commit 검증은 아니다.
@@ -71,6 +79,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Equal((73L, 41L, "합성 메시지 🌱"), Assert.Single(host.Ports.Sent));
     }
 
+    // 이미 구독한 방도 전송할 때 접근 권한을 다시 적용하고 구독을 해제하면 다음 이벤트가 전달되지 않는지 확인한다.
     [Fact]
     public async Task Room_delivery_rechecks_membership_and_unsubscribe_removes_delivery()
     {
@@ -80,6 +89,8 @@ public sealed class ChatRealtimePipelineTests
         using var removedMember = await host.ConnectAsync(74);
         await member.SubscribeAsync("room", "/topic/chat/rooms/41");
         await removedMember.SubscribeAsync("room", "/topic/chat/rooms/41");
+
+        // 구독이 실제로 등록된 뒤 접근을 차단해 기존 구독의 전송 시점 검증을 분리한다.
         host.Ports.DeniedUsers[74] = true;
 
         // 실행 / 검증: 탈퇴 직전 구독을 갖고 있더라도 새 메시지는 차단된다.
@@ -98,6 +109,7 @@ public sealed class ChatRealtimePipelineTests
         await member.AssertBarrierAsync("no-unsubscribed-delivery");
     }
 
+    // 개인 큐를 계정별로 분리하고 방 접근권을 잃은 계정에도 자신의 퇴장 알림은 전송하는지 확인한다.
     [Fact]
     public async Task User_queues_isolate_accounts_and_keep_private_removal_notice_after_membership_ends()
     {
@@ -120,6 +132,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Contains("chat.open.member.banned", await owner.ReceiveAsync());
     }
 
+    // 가입하지 않은 방과 지원하지 않는 목적지의 구독을 오류로 거절하는지 확인한다.
     [Theory]
     [InlineData("/topic/chat/rooms/42")]
     [InlineData("/user/queue/chat/open-rooms/42")]
@@ -140,6 +153,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Empty(host.Ports.Sent);
     }
 
+    // 잘못된 JSON과 지원하지 않는 메시지 필드를 개인 오류로 돌려주고 메시지 포트나 연결 상태에 영향을 주지 않는지 확인한다.
     [Theory]
     [InlineData("{}")]
     [InlineData("{\"content\":null}")]
@@ -165,6 +179,7 @@ public sealed class ChatRealtimePipelineTests
         await client.AssertBarrierAsync("connection-remains-open");
     }
 
+    // 기존 Java 입력 계약에 따른 스칼라 문자열 변환과 공백 판단이 메시지 포트에 전달되는 값에서 유지되는지 확인한다.
     [Theory]
     [InlineData("3", "3")]
     [InlineData("-2.5e+3", "-2.5e+3")]
@@ -187,6 +202,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Equal(expected, Assert.Single(host.Ports.Sent).Content);
     }
 
+    // 5,000자의 경계는 송신을 허용하고 5,001자는 앱 메시지 포트에 도달하기 전에 거절하는지 확인한다.
     [Theory]
     [InlineData(5000, true)]
     [InlineData(5001, false)]
@@ -207,6 +223,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Equal(allowed ? 1 : 0, host.Ports.Sent.Count);
     }
 
+    // 업무 예외를 공통 형식의 개인 오류로 전달하고 웹소켓으로 계속 프레임을 받을 수 있는지 확인한다.
     [Fact]
     public async Task Application_business_failure_uses_private_error_envelope_and_preserves_connection()
     {
@@ -219,6 +236,7 @@ public sealed class ChatRealtimePipelineTests
         // 실행
         await client.SendAsync("SEND\ndestination:/app/chat/rooms/41/messages\n\n{\"content\":\"synthetic\"}\0");
         var response = await client.ReceiveAsync();
+        // STOMP 헤더를 먼저 떼고 JSON 본문을 해석해 업무 오류 코드와 벽시계 값을 비교한다.
         using var json = JsonDocument.Parse(response[(response.IndexOf("\n\n", StringComparison.Ordinal) + 2)..^1]);
 
         // 검증: 원본 WS business envelope은 개별 내부 errorCode 대신 공통 code를 사용한다.
@@ -231,6 +249,7 @@ public sealed class ChatRealtimePipelineTests
         await client.AssertBarrierAsync("business-error-open");
     }
 
+    // 방 접근 또는 메시지 포트를 등록하지 않은 상태에서는 메시지를 처리하지 않고 대응하는 오류를 반환하는지 확인한다.
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -249,6 +268,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Empty(host.Ports.Sent);
     }
 
+    // 세션을 기록한 뒤 연결 과정이 실패해도 기록한 동일 세션의 종료 처리가 완료되는지 확인한다.
     [Fact]
     public async Task Partial_session_registration_failure_still_cleans_up_same_session()
     {
@@ -260,6 +280,7 @@ public sealed class ChatRealtimePipelineTests
         // 실행
         await client.SendAsync($"CONNECT\naccept-version:1.2\nAuthorization:Bearer {host.CreateToken()}\n\n\0");
         var response = await client.ReceiveAsync();
+        // 서버가 정리를 완료했다는 신호를 받은 다음에만 연결과 정리의 세션 ID를 비교한다.
         await host.Ports.DisconnectObserved.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         // 검증
@@ -267,6 +288,7 @@ public sealed class ChatRealtimePipelineTests
         Assert.Equal(Assert.Single(host.Ports.Connected), Assert.Single(host.Ports.Disconnected));
     }
 
+    // DISCONNECT 영수증을 읽을 수 있고 처음 등록한 동일 세션이 종료되는지 확인한다.
     [Fact]
     public async Task DISCONNECT_receipt_precedes_socket_close_and_lifecycle_cleanup()
     {

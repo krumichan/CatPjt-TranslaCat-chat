@@ -7,6 +7,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatRoomAiSettingConfiguration : IEntityTypeConfiguration<ChatRoomAiSettingEntity>
 {
+    /// <summary>방별 한 설정 행의 공개 여부와 언급 권한을 기존 스키마와 연결한다.</summary>
     public void Configure(EntityTypeBuilder<ChatRoomAiSettingEntity> builder)
     {
         builder.ToTable("chat_room_ai_setting");

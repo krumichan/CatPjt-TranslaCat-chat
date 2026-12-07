@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatRoomAiMemberConfiguration : IEntityTypeConfiguration<ChatRoomAiMemberEntity>
 {
+    /// <summary>방과 AI 에이전트 쌍의 유일성, 활동 조회와 두 참조 관계를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatRoomAiMemberEntity> builder)
     {
         builder.ToTable("chat_room_ai_member");

@@ -101,6 +101,7 @@ public sealed class ChatReportReviewEntity
 
 internal sealed class ChatReportConfiguration : IEntityTypeConfiguration<ChatReportEntity>
 {
+    /// <summary>신고자의 요청 ID 중복을 막고 버전 동시성 토큰 및 증거 보존 기한의 조회 규칙을 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatReportEntity> builder)
     {
         builder.ToTable("chat_report");
@@ -133,6 +134,7 @@ internal sealed class ChatReportConfiguration : IEntityTypeConfiguration<ChatRep
 
 internal sealed class ChatReportReviewConfiguration : IEntityTypeConfiguration<ChatReportReviewEntity>
 {
+    /// <summary>신고 검토 기록을 원래 신고에 연결하고 검토 이력을 신고 ID와 기록 ID 순서로 조회할 수 있게 한다.</summary>
     public void Configure(EntityTypeBuilder<ChatReportReviewEntity> builder)
     {
         builder.ToTable("chat_report_review");

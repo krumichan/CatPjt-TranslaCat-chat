@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatAiSystemSettingConfiguration : IEntityTypeConfiguration<ChatAiSystemSettingEntity>
 {
+    /// <summary>시스템 설정의 문자열 ID와 대화·재활성화·요청 제한 및 감사 값을 전역 설정 테이블에 매핑한다.</summary>
     public void Configure(EntityTypeBuilder<ChatAiSystemSettingEntity> builder)
     {
         builder.ToTable("chat_ai_system_setting");

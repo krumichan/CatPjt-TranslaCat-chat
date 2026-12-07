@@ -10,10 +10,15 @@ namespace TranslaCat.Chat.Infrastructure.Ai;
 
 public sealed partial class EfChatAiStore
 {
+    /// <summary>
+    /// 유효한 방에서 마지막 사람 메시지를 확정하고 다음 재활성화 주기를 계산한다.
+    /// 삭제 계정과 과거·중복 메시지는 새 주기를 시작하지 않는다. 저장 작업은 전달한 취소 토큰을 따른다.
+    /// </summary>
     public async Task RecordHumanAsync(ChatHumanMessageRecordedIntent intent, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // 삭제 정책이 활성화된 경우 송신자를 먼저 찾아 쓰기 잠금을 확보한 뒤 방 상태를 확인한다.
         if (contentPolicy is not null)
         {
             long? account = await db.ChatMessages.AsNoTracking().Where(row => row.Id == intent.MessageId && row.ChatRoomId == intent.ChatRoomId)
@@ -24,8 +29,13 @@ public sealed partial class EfChatAiStore
             {
                 await ChatAccountWriteGate.AcquireAsync(db, [account.Value], cancellationToken);
             }
-            catch (ChatSafetyException error) when (error.Code == "CHAT_ACCOUNT_DELETED") { return; }
+            catch (ChatSafetyException error) when (error.Code == "CHAT_ACCOUNT_DELETED")
+            {
+                return;
+            }
         }
+
+        // 활동 행 전에 방을 잠가 종료 후 과거 방 상태로 고립된 발화 예약을 만들지 않게 한다.
         var room = await LockRoomAsync(db, intent.ChatRoomId, cancellationToken);
         if (room is null || !room.Active || room.DeletedAt is not null || room.RoomType is not ("GROUP" or "OPEN"))
         {
@@ -60,6 +70,7 @@ public sealed partial class EfChatAiStore
             db.ChatRoomAiActivities.Add(activity);
         }
 
+        // 새 주기와 다음 시각을 확보한 뒤 같은 활동 행의 마지막 메시지·발화 상태·진행 소유권을 함께 갱신한다.
         activity.LastHumanMessageId = intent.MessageId;
         activity.LastHumanMessageAt = intent.CreatedAt;
         activity.RevivalCycleVersion = cycle;
@@ -73,6 +84,10 @@ public sealed partial class EfChatAiStore
         await transaction.CommitAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// 예약 시간이 된 방 중 활성 상태와 구성원 조건을 만족하는 활동 ID를 시각과 ID 순으로 읽는다.
+    /// 이 조회는 소유권을 얻지 않는다. 실제 처리는 ClaimRevivalAsync에서 조건을 다시 확인한다.
+    /// </summary>
     public async Task<IReadOnlyList<long>> FindDueAsync(DateTime now, int limit, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
@@ -91,6 +106,10 @@ public sealed partial class EfChatAiStore
                       select activity.Id).Take(Math.Max(1, limit)).ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// 실행 가능한 활동에 대한 소유권을 확보하고 워커가 사용할 요청 식별자와 발화 단계를 반환한다.
+    /// 활동이 사라졌거나 아직 때가 되지 않았으면 null이다. 허용 시간 밖의 유효한 예약은 다음 후보 시간으로 옮긴다.
+    /// </summary>
     public async Task<ChatAiRevivalClaim?> ClaimRevivalAsync(long activityId, DateTime now, CancellationToken cancellationToken)
     {
         await using var db = await contexts.CreateDbContextAsync(cancellationToken);
@@ -107,7 +126,10 @@ public sealed partial class EfChatAiStore
         var rows = await db.ChatRoomAiActivities.FromSqlInterpolated(
             $"SELECT * FROM chat_room_ai_activity WHERE id = {activityId} FOR UPDATE").ToListAsync(cancellationToken);
         var activity = rows.SingleOrDefault();
-        if (activity is null || activity.RevivalStopped || activity.NextRevivalAt is null || activity.NextRevivalAt > now
+        if (activity is null
+            || activity.RevivalStopped
+            || activity.NextRevivalAt is null
+            || activity.NextRevivalAt > now
             || activity.ClaimExpiresAt > now)
         {
             return null;
@@ -119,6 +141,7 @@ public sealed partial class EfChatAiStore
             ClearClaim(activity);
         }
 
+        // 기존 소유권 정리 뒤에 방 정책과 허용 시간을 적용하고, 여전히 실행 가능한 경우에만 대상을 선정한다.
         ChatAiRevivalClaim? claim = null;
         bool eligible = room is { Active: true, DeletedAt: null } && room.RoomType is "GROUP" or "OPEN"
             && await db.ChatRoomAiSettings.AnyAsync(row => row.ChatRoomId == roomId && row.RevivalEnabled, cancellationToken);
@@ -147,12 +170,17 @@ public sealed partial class EfChatAiStore
             }
         }
 
+        // 선택된 소유권이나 다음 예약을 저장하고 커밋한 뒤 호출자가 발화를 시작할 수 있게 반환한다.
         Audit(activity);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return claim;
     }
 
+    /// <summary>
+    /// 워커가 이전에 획득한 소유권이 여전히 유효할 때만 해당 발화 시도의 결과를 저장한다.
+    /// 실패 시 다음 실행 시간을 예약하고, 나머지 결과는 단계를 진행한다. 세 번째 처리 후 현재 주기는 중단한다.
+    /// </summary>
     public async Task FinishRevivalAsync(ChatAiRevivalClaim claim, ChatAiProcessingResult result,
         DateTime now, CancellationToken cancellationToken, TimeSpan? retryAfter = null)
     {
@@ -162,6 +190,7 @@ public sealed partial class EfChatAiStore
         var rows = await db.ChatRoomAiActivities.FromSqlInterpolated(
             $"SELECT * FROM chat_room_ai_activity WHERE id = {claim.ActivityId} FOR UPDATE").ToListAsync(cancellationToken);
         var activity = rows.SingleOrDefault();
+        // 행을 잠근 후 토큰과 회차, 단계가 일치하는지 확인해 늦게 끝난 워커가 새 예약을 덮지 않게 한다.
         if (activity is null || !Matches(activity, claim))
         {
             return;
@@ -196,12 +225,14 @@ public sealed partial class EfChatAiStore
                 settings.RevivalAllowedStartTime, settings.RevivalAllowedEndTime);
         }
 
+        // 다음 상태를 확정한 뒤 사용하던 소유권을 해제해 대기 중 작업이 다음 예약만 볼 수 있게 한다.
         ClearClaim(activity);
         Audit(activity);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
+    // 토큰뿐 아니라 회차와 단계가 같아야 현재 활동의 동일한 실행으로 본다.
     private static bool Matches(ChatRoomAiActivityEntity activity, ChatAiRevivalClaim claim)
     {
         return activity.ClaimToken == claim.ClaimToken && activity.RevivalCycleVersion == claim.CycleVersion
@@ -220,6 +251,7 @@ public sealed partial class EfChatAiStore
         activity.UpdatedBy = "SYSTEM";
     }
 
+    // 호출자 트랜잭션에서 공개방 행과 채팅방 행을 순서대로 잠그고, 공개방이 종료됐으면 null을 반환한다.
     private static async Task<ChatRoomEntity?> LockRoomAsync(ChatDbContext db, long roomId, CancellationToken cancellationToken)
     {
         // OPEN 폐쇄와 동일하게 OPEN → room 순서로 잠가 검사 뒤 폐쇄/저장 경합을 직렬화한다.

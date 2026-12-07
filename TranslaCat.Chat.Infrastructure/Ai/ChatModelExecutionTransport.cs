@@ -15,6 +15,10 @@ internal static class ChatModelExecutionTransport
         "OUTPUT_TOKEN_LIMIT", "RESPONSE_INCOMPLETE", "EMPTY_OUTPUT", "JSON_INVALID"
     ];
 
+    /// <summary>
+    /// 공용 AI 실행 엔드포인트에 고정 명령 한 건을 보내고 기술 메타데이터와 원본 업무 결과를 반환한다.
+    /// 시간 제한과 취소는 호출자가 제공한다. 거절된 응답은 제한된 기술 정보로 분류한다.
+    /// </summary>
     public static async Task<ChatModelExecutionResult> ExecuteAsync(
         HttpClient client, Uri baseUri, string apiKey, ChatModelExecutionCommand command,
         CancellationToken cancellationToken)
@@ -24,6 +28,7 @@ internal static class ChatModelExecutionTransport
         request.Headers.Add("X-API-KEY", apiKey);
         request.Content = JsonContent.Create(command, options: Json);
 
+        // 호환되는 헤더와 직렬화된 요청을 먼저 구성하고 응답 상태를 받은 뒤 본문 처리 경로를 선택한다.
         using var response = await client.SendAsync(
             request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         if (!response.IsSuccessStatusCode)
@@ -42,6 +47,7 @@ internal static class ChatModelExecutionTransport
         return result;
     }
 
+    // HTTP 상태에서 기본 실패와 재시도 여부를 정한다. 크기 한도를 만족하는 오류 JSON에서만 안전한 값을 추가한다.
     private static async Task<ChatModelExecutionFailure> ClassifyFailureAsync(
         HttpResponseMessage response, CancellationToken cancellationToken)
     {
@@ -59,8 +65,9 @@ internal static class ChatModelExecutionTransport
         };
         int? retryAfter = null;
 
-        if (response.Content.Headers.ContentLength is null or <= 8192 &&
-            response.Content.Headers.ContentType?.MediaType == "application/json")
+        // 상태만으로도 결과를 만들 수 있게 한 뒤, 크기와 형식이 허용된 본문에만 보충 정보를 요청한다.
+        if (response.Content.Headers.ContentLength is null or <= 8192
+            && response.Content.Headers.ContentType?.MediaType == "application/json")
         {
             try
             {
@@ -84,7 +91,8 @@ internal static class ChatModelExecutionTransport
 
                     // AI의 하루 상한을 보존한다. 긴 유효값을 null로 바꾸면 조기 재시도된다.
                     if (detail.TryGetProperty("retryAfterSeconds", out var rawDelay)
-                        && rawDelay.ValueKind == JsonValueKind.Number && rawDelay.TryGetInt32(out int delay)
+                        && rawDelay.ValueKind == JsonValueKind.Number
+                        && rawDelay.TryGetInt32(out int delay)
                         && delay is >= 0 and <= 86_400)
                     {
                         retryAfter = delay;

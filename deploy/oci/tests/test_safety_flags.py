@@ -22,6 +22,7 @@ ENV=('Chat__Safety__Enabled','Chat__Safety__AccountDeletionEnabled')
 
 
 class SafetyFlagsTests(unittest.TestCase):
+    # 기록 위치에 따라 안전 키 중복만 거절하고 기존 JSON 필드의 반복에는 마지막 값을 사용하는지 확인한다.
     def test_raw_json_rejects_duplicate_safety_only_and_keeps_other_last_wins_behavior(self):
         # 준비: dict로 바꾸기 전 원문에서 중복을 확인해야 동일 값의 중복도 거절된다.
         subject=source_namespace()
@@ -50,6 +51,7 @@ class SafetyFlagsTests(unittest.TestCase):
             self.assertEqual(ship.parse_runtime_config(raw),expected)
             self.assertEqual(subject['parse_runtime_config'](raw),expected)
 
+    # 전송 CLI가 JSON 중복을 임시 키 파일과 원격 처리 전에 거절하는지 확인한다.
     def test_ship_cli_rejects_raw_duplicate_before_any_key_file_or_transport(self):
         # 준비 / 실행 / 검증: 실제 CLI가 strict parser를 거치며 dict helper에만 검사를 맡기지 않는다.
         raw='{"service":"chat","public_url":"https://192.0.2.30:8443","safety":{},"safety":{"enabled":true},"private":"'+PRIVATE+'"}'
@@ -64,6 +66,7 @@ class SafetyFlagsTests(unittest.TestCase):
             self.assertNotIn(PRIVATE,str(error.exception))
             write.assert_not_called();transport.assert_not_called()
 
+    # 대상 CLI가 같은 중복 규칙을 적용한 뒤 검증·배포를 호출하지 않고 업로드 설정 파일을 정리하는지 확인한다.
     def test_deploy_cli_rejects_raw_duplicate_before_validation_or_deployment(self):
         # 준비: Unix import 없이 실제 main 본문을 실행하고 외부 실행 경계만 고정한다.
         subject=source_namespace()
@@ -136,6 +139,7 @@ class SafetyFlagsTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError) as error: ship.apply_safety({'service':'chat'},*args)
                     self.assertNotIn(PRIVATE,str(error.exception))
 
+    # 기존 안전 설정의 형식이 잘못됐으면 공개 값이 올바르더라도 두 입력 경계가 유효하지 않은 구성을 거절하는지 확인한다.
     def test_invalid_existing_json_cannot_be_repaired_by_public_override(self):
         # 준비
         invalid=(None,False,0,'true',[],{'enabled':'true'},{'enabled':1},{'account_deletion_enabled':None},
@@ -148,9 +152,12 @@ class SafetyFlagsTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError,'^INVALID_EXISTING_CHAT_SAFETY$') as error:
                         ship.apply_safety(original,*public)
                     self.assertNotIn(PRIVATE,str(error.exception))
+
+            # 오버레이 경로에서 거절한 입력을 호스트의 검증에도 동일하게 전달해 결과를 대조한다.
             with self.assertRaises(subject['DeployError']) as error: subject['chat_safety'](original)
             self.assertNotIn(PRIVATE,str(error.exception))
 
+    # LL에 제공된 CHAT 공개 설정을 읽거나 LL 설정을 수정하지 않는지 확인한다.
     def test_LL_does_not_consume_CHAT_flags_or_change_existing_config(self):
         # 준비 / 실행 / 검증
         original=fixture_config('ll');original['safety']=PRIVATE
@@ -158,6 +165,7 @@ class SafetyFlagsTests(unittest.TestCase):
         self.assertIs(ship.apply_safety(original,PRIVATE,None),original)
         self.assertEqual(original,before)
 
+    # CHAT 실행 설정에는 두 공개 플래그만 한 번씩 쓰고 자격 파일과 마이그레이션은 바뀌지 않는지 확인한다.
     def test_actual_materialize_exports_both_flags_once_and_preserves_every_other_runtime_file(self):
         # 준비: 공개 CA 경로와 Unix ownership만 대체한다. serializer와 파일 작성은 실제 함수다.
         subject=source_namespace()
@@ -200,6 +208,7 @@ class SafetyFlagsTests(unittest.TestCase):
                 with self.assertRaises(subject['DeployError']):subject['materialize'](config,Path('not-created'))
                 mkdir.assert_not_called();write.assert_not_called()
 
+    # 같은 릴리스 경로에 새 설정을 쓰려 하면 기존 파일을 덮어쓰기 전에 실패하는지 확인한다.
     def test_existing_runtime_directory_still_fails_instead_of_overwriting_flags(self):
         # 준비 / 실행 / 검증: 이번 공개 flag 배선은 기존 release 재작성 보호를 제거하지 않는다.
         subject=source_namespace()
@@ -212,6 +221,7 @@ class SafetyFlagsTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):subject['materialize'](ship.apply_safety(config,'true','true'),root)
             self.assertEqual(before,(actual/'runtime.env').read_bytes())
 
+    # 잘못된 공개 값의 문제를 런타임·키 파일 쓰기와 전송보다 먼저 보고하는지 확인한다.
     def test_main_public_validation_finishes_before_any_key_write_or_transport(self):
         # 준비 / 실행 / 검증
         for safety,deletion in ((PRIVATE,''),('true','FALSE'),('','false\nINJECT=1')):
@@ -226,6 +236,7 @@ class SafetyFlagsTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as error:ship.main()
                 self.assertNotIn(PRIVATE,str(error.exception));write.assert_not_called();transport.assert_not_called()
 
+    # 첫 임시 쓰기에서 실행을 중단해 공개 플래그와 기존 비공개 설정을 담은 JSON이 전송 전에 완성됐는지 확인한다.
     def test_actual_main_serializes_public_flags_before_keys_and_preserves_private_config(self):
         # 준비: 첫 runtime.json 쓰기에서 멈춰 실제 main의 입력 소비와 JSON 전달까지 검증한다.
         class Captured(RuntimeError):pass
@@ -245,6 +256,7 @@ class SafetyFlagsTests(unittest.TestCase):
                 self.assertEqual(captured,{**original,'safety':expected,'registry_user':'synthetic-owner'})
                 transport.assert_not_called()
 
+    # 워크플로와 대상 CLI에서 공개 옵션을 한 번씩 연결하고 CHAT일 때만 읽는지 정적으로 확인한다.
     def test_workflow_uses_step_environment_public_variables_and_main_reads_only_CHAT_branch(self):
         # 준비
         workflow=(HERE.parents[1]/'.github/workflows/deploy.yaml').read_text(encoding='utf-8')
@@ -263,6 +275,7 @@ class SafetyFlagsTests(unittest.TestCase):
                              for node in ast.walk(branch)),1)
         self.assertIn('run: python3 deploy/oci/ship.py --service chat --image "$RELEASE_IMAGE"',workflow)
 
+    # 안전 옵션 검증을 호출하고 실제 애플리케이션 시작에 앞서 스키마가 준비되는 순서를 정적으로 확인한다.
     def test_deployer_validates_safety_and_migration_still_completes_before_application_start(self):
         # 준비 / 실행
         source=(HERE/'deploy.py').read_text(encoding='utf-8');tree=ast.parse(source)

@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatMessageConfiguration : IEntityTypeConfiguration<ChatMessageEntity>
 {
+    /// <summary>메시지 시간 정밀도와 방별 조회 순서, AI 요청 중복 방지, 송신자와 방의 참조를 EF 모델에 연결한다.</summary>
     public void Configure(EntityTypeBuilder<ChatMessageEntity> builder)
     {
         builder.ToTable("chat_message");

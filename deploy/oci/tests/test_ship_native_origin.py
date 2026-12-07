@@ -17,6 +17,7 @@ BROWSER = 'https://browser.fixture.invalid/'
 PRIVATE_MARKER = 'SYNTHETIC_PRIVATE_MARKER'
 
 
+# 합성 주소와 비공개 표시값을 포함한 기본 설정에 테스트의 지정 차이만 반영해 반환한다.
 def config(service='chat', **changes):
     value = {'service': service, 'browser_origin': BROWSER,
              'public_url': 'https://192.0.2.30:8443',
@@ -26,6 +27,7 @@ def config(service='chat', **changes):
 
 
 class NativeOriginTests(unittest.TestCase):
+    # 러너와 대상 호스트의 origin 판단 함수가 같은 AST인지 Linux 런타임 없이 비교한다.
     def test_canonical_helper_matches_deploy_ast_without_importing_unix_deployer(self):
         # 준비: deploy.py는 실행하지 않고 두 순수 함수의 AST만 읽는다.
         definitions = []
@@ -38,6 +40,7 @@ class NativeOriginTests(unittest.TestCase):
         # 검증: runner와 host가 같은 canonical origin 계약을 유지한다.
         self.assertEqual(definitions[0], definitions[1])
 
+    # 워크플로가 선택 origin 값을 환경으로 한 번 전달하는 기존 계약을 확인한다.
     def test_workflow_passes_one_optional_secret_as_environment_data(self):
         # 준비 / 실행: GitHub Secret 표현식은 shell/python 원문에 삽입하지 않는다.
         workflow = HERE.parents[1] / '.github/workflows/deploy.yaml'
@@ -48,6 +51,7 @@ class NativeOriginTests(unittest.TestCase):
         self.assertIn('          CHAT_NATIVE_ORIGIN: ${{ secrets.CHAT_NATIVE_ORIGIN }}', source)
         self.assertIn('run: python3 deploy/oci/ship.py --service chat --image "$RELEASE_IMAGE"', source)
 
+    # 선택값과 기존 필드가 없으면 배포 설정의 다른 값을 보존하는지 확인한다.
     def test_empty_optional_secret_preserves_absent_field_and_all_existing_data(self):
         # 준비
         original = config()
@@ -61,6 +65,7 @@ class NativeOriginTests(unittest.TestCase):
         self.assertEqual(original, before)
         self.assertNotIn('native_origin', result)
 
+    # 선택 환경값이 비어 있으면 설정의 유효한 기존 origin을 그대로 사용하는지 확인한다.
     def test_empty_optional_secret_keeps_valid_existing_native_origin(self):
         original = config(native_origin=NATIVE)
         result = ship.apply_native_origin(original, '')
@@ -68,6 +73,7 @@ class NativeOriginTests(unittest.TestCase):
         self.assertEqual(result['native_origin'], NATIVE)
         self.assertEqual(result['browser_origin'], BROWSER)
 
+    # 선택 origin 추가가 사본의 해당 한 필드에만 적용되는지 확인한다.
     def test_new_native_secret_copies_only_the_native_field(self):
         # 준비
         original = config()
@@ -82,6 +88,7 @@ class NativeOriginTests(unittest.TestCase):
         self.assertEqual(result, {**before, 'native_origin': NATIVE})
         self.assertEqual(result['browser_origin'], BROWSER)
 
+    # 같은 값을 두 입력에 넣어 반복 적용해도 결과가 바뀌지 않는지 확인한다.
     def test_equal_existing_field_and_secret_are_idempotent(self):
         original = config(native_origin=NATIVE)
         before = copy.deepcopy(original)
@@ -91,6 +98,7 @@ class NativeOriginTests(unittest.TestCase):
         self.assertEqual(second, before)
         self.assertEqual(original, before)
 
+    # 서로 다른 origin 입력은 거부하고 오류 문자열에 두 원래 값이 남지 않는지 확인한다.
     def test_conflicting_existing_field_and_secret_fail_without_value_reflection(self):
         original = config(native_origin=NATIVE)
         before = copy.deepcopy(original)
@@ -100,6 +108,7 @@ class NativeOriginTests(unittest.TestCase):
         self.assertNotIn(NATIVE, str(error.exception))
         self.assertNotIn(PRIVATE_MARKER, str(error.exception))
 
+    # 잘못된 기존 값을 선택 환경값으로 조용히 고치려 하면 오류가 유지되는지 확인한다.
     def test_explicit_invalid_existing_field_is_not_repaired_by_optional_secret(self):
         for existing in ('', None, ' ', '\t', '\n', False, 0, [], {}, NATIVE + '/', NATIVE.upper()):
             for optional in ('', NATIVE):
@@ -110,6 +119,7 @@ class NativeOriginTests(unittest.TestCase):
                         ship.apply_native_origin(original, optional)
                     self.assertEqual(original, before)
 
+    # 브라우저 origin과 같은 네이티브 origin을 거절하고 웹 주소 원문을 수정하지 않는지 확인한다.
     def test_browser_duplicate_is_rejected_without_normalizing_existing_browser(self):
         for browser in (NATIVE, NATIVE + '/'):
             for existing, optional in (({}, NATIVE), ({'native_origin': NATIVE}, '')):
@@ -120,11 +130,13 @@ class NativeOriginTests(unittest.TestCase):
                         ship.apply_native_origin(original, optional)
                     self.assertEqual(original, before)
 
+    # 브라우저 주소의 형식 오류는 기존 배포 호스트 단계에서 판단하게 원래 값을 유지하는지 확인한다.
     def test_missing_or_nonstring_browser_is_left_for_existing_host_validation(self):
         for browser in (None, 0, [], {}):
             with self.subTest(value_type=type(browser).__name__):
                 self.assertEqual(ship.apply_native_origin(config(browser_origin=browser), NATIVE)['native_origin'], NATIVE)
 
+    # LL 서비스 설정에 CHAT 선택값을 적용하거나 설정 객체를 갱신하지 않는지 확인한다.
     def test_ll_ignores_optional_chat_secret_and_preserves_its_original_object(self):
         for existing in ({}, {'native_origin': None}, {'native_origin': 'legacy-value'}):
             for optional in ('', NATIVE, PRIVATE_MARKER, None):
@@ -134,6 +146,7 @@ class NativeOriginTests(unittest.TestCase):
                     self.assertIs(ship.apply_native_origin(original, optional), original)
                     self.assertEqual(original, before)
 
+    # 정규 표기의 DNS, IPv4, 괄호가 있는 압축 IPv6 HTTPS origin을 허용하는지 확인한다.
     def test_canonical_dns_ipv4_and_compressed_bracketed_ipv6_are_accepted(self):
         for value in (NATIVE, NATIVE + ':8443', 'https://192.0.2.20', 'https://192.0.2.20:8443',
                       'https://[2001:db8::20]', 'https://[2001:db8::20]:8443'):
@@ -141,6 +154,7 @@ class NativeOriginTests(unittest.TestCase):
                 self.assertTrue(ship.is_canonical_native_origin(value))
                 self.assertEqual(ship.apply_native_origin(config(), value)['native_origin'], value)
 
+    # 비정규 URL이나 여러 origin이 합쳐진 값을 허용하지 않는지 확인한다.
     def test_noncanonical_or_multiple_origin_inputs_are_rejected(self):
         invalid = (None, 0, False, [], {}, '', ' ', NATIVE + ' ', ' ' + NATIVE,
                    NATIVE + '\n', NATIVE + '\r', NATIVE + '\t', NATIVE + '\0', NATIVE + '\x7f',
@@ -164,6 +178,7 @@ class NativeOriginTests(unittest.TestCase):
                         ship.apply_native_origin(config(), value)
                     self.assertNotIn(PRIVATE_MARKER, str(error.exception))
 
+    # 선택 origin이 유효하지 않을 때 임시 키 생성과 SSH보다 먼저 종료하는지 대역으로 확인한다.
     def test_main_rejects_bad_overlay_before_key_materialization_or_transport(self):
         # 준비: 원격/키 환경은 아예 제공하지 않는다. TemporaryDirectory도 실제 파일을 만들지 않는다.
         base = {'GITHUB_SHA': 'a' * 40, 'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1',
@@ -182,6 +197,7 @@ class NativeOriginTests(unittest.TestCase):
             write.assert_not_called()
             transport.assert_not_called()
 
+    # 선택 환경값이 CHAT 분기에서만 읽히는지 구문 구조를 확인한다.
     def test_main_reads_optional_secret_only_inside_the_chat_service_branch(self):
         # 준비 / 실행: LL의 공용 ship 경로가 CHAT Secret을 새 의존성으로 갖지 않게 한다.
         tree = ast.parse((HERE / 'ship.py').read_bytes().decode('utf-8'))

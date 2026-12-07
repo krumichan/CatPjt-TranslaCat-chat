@@ -11,6 +11,7 @@ public sealed class ChatServiceJwtTests
     internal static readonly DateTimeOffset Now = new(2026, 9, 27, 0, 0, 0, TimeSpan.Zero);
     internal static readonly HashSet<string> AllowedScopes = ["chat:http", "chat:realtime", "chat:admin"];
 
+    // 지원하는 서명 키 길이의 양끝에서 양수 사용자 ID와 지정 범위가 정확히 되돌아오는지 확인한다.
     [Theory]
     [InlineData(32, 73L)]
     [InlineData(128, long.MaxValue)]
@@ -59,6 +60,7 @@ public sealed class ChatServiceJwtTests
     [InlineData("duplicate-scope")]
     [InlineData("scalar-scope")]
     [InlineData("duplicate-claim")]
+    // 한 입력을 변화시킨 합성 토큰이 서명, 요청 목적, 시간, 사용자 또는 범위 계약을 위반할 때 거절되는지 확인한다.
     public async Task Wrong_credentials_context_types_and_lifetime_are_rejected(string failure)
     {
         // 준비: 실제 서명 토큰의 한 계약만 어긋나게 만든다.
@@ -137,12 +139,15 @@ public sealed class ChatServiceJwtTests
                 claims["scopes"] = "chat:http";
                 break;
         }
+
+        // 사전에서 표현할 수 없는 중복 값은 문자열로 직렬화한 후에만 추가한다.
         var json = JsonSerializer.Serialize(claims);
         if (failure == "duplicate-claim")
         {
             json = json[..^1] + ",\"sub\":\"73\"}";
         }
 
+        // 검증할 실패 종류에 따라 토큰 표현이나 서명을 바꾸되 검증 환경과 나머지 데이터는 고정한다.
         var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
         var token = failure switch
         {
@@ -166,6 +171,7 @@ public sealed class ChatServiceJwtTests
     [InlineData("short-key")]
     [InlineData("long-key")]
     [InlineData("missing-issuer")]
+    // 서명 또는 발급자 구성이 유효하지 않으면 테스트의 정상 토큰도 인증하지 않는지 확인한다.
     public async Task Unconfigured_credentials_cannot_authenticate(string failure)
     {
         // 준비
@@ -191,6 +197,7 @@ public sealed class ChatServiceJwtTests
         Assert.Null(await Validate(token, settings));
     }
 
+    // 검증 시작 전에 취소된 요청이 인증 실패 결과로 바뀌지 않고 취소 예외로 전달되는지 확인한다.
     [Fact]
     public async Task Cancellation_remains_cancellation()
     {
@@ -204,6 +211,7 @@ public sealed class ChatServiceJwtTests
             Sign(key, Claims()), Settings(key), "Development", "chat-ingress", AllowedScopes, Now, cancellation.Token));
     }
 
+    // 인자로 전달받은 합성 키와 이 테스트의 고정 발급자·수신자·서비스로 설정을 반환한다.
     internal static ChatServiceTokenSettings Settings(byte[] key)
     {
         return new()
@@ -215,6 +223,7 @@ public sealed class ChatServiceJwtTests
         };
     }
 
+    // 테스트가 한 항목씩 바꿀 수 있게 기본 클레임을 새 사전으로 반환한다. 시간 기준은 고정한다.
     internal static Dictionary<string, object> Claims(string environment = "Development", string scope = "chat:http", string subject = "73")
     {
         return new()
@@ -231,12 +240,14 @@ public sealed class ChatServiceJwtTests
         };
     }
 
+    // 합성 입력의 발급·만료 값을 그대로 사용하고 전달받은 키로 테스트 토큰을 서명한다.
     internal static string Sign(byte[] key, Dictionary<string, object> claims)
     {
         return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(JsonSerializer.Serialize(claims),
                 new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256));
     }
 
+    // 검증 대상만 바꾸고 환경, 용도, 허용 범위와 현재 시각은 모든 경우에서 같은 기준으로 적용한다.
     private static Task<ChatVerifiedServiceIdentity?> Validate(string token, ChatServiceTokenSettings settings)
     {
         return ChatServiceJwt.ValidateAsync(token, settings, "Development", "chat-ingress", AllowedScopes, Now);

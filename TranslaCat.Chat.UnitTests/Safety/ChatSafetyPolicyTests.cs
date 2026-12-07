@@ -35,6 +35,7 @@ public sealed class ChatSafetyPolicyTests
     [InlineData("long-detail")]
     [InlineData("control")]
     [InlineData("uuid")]
+    // 대상이 모호하거나 요청 값이 올바르지 않은 신고를 저장소 호출 전에 거절하는지 확인한다.
     public void Invalid_or_ambiguous_reports_fail_before_store(string scenario)
     {
         // 준비
@@ -74,6 +75,7 @@ public sealed class ChatSafetyPolicyTests
     }
 
     [Fact]
+    // 계정 삭제 작업 ID, UTC 요청 시간, 사용자 ID와 감사 이름의 입력 계약을 검증한다.
     public void Deletion_contract_requires_canonical_operation_and_utc_cutoff()
     {
         // 준비

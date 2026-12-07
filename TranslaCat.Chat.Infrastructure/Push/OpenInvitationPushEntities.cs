@@ -104,6 +104,7 @@ public sealed class OpenInvitationPushDeliveryEntity
 
 internal sealed class OpenInvitationPushOutboxConfiguration : IEntityTypeConfiguration<OpenInvitationPushOutboxEntity>
 {
+    /// <summary>공개방 초대의 알림·이벤트 식별자 중복을 막고 발신자별 요청 시간과 처리 기한 조회를 등록한다.</summary>
     public void Configure(EntityTypeBuilder<OpenInvitationPushOutboxEntity> b)
     {
         b.ToTable("open_invitation_push_outbox");
@@ -130,6 +131,7 @@ internal sealed class OpenInvitationPushOutboxConfiguration : IEntityTypeConfigu
 
 internal sealed class OpenInvitationPushDeliveryConfiguration : IEntityTypeConfiguration<OpenInvitationPushDeliveryEntity>
 {
+    /// <summary>초대 푸시 대기 항목과 설치별 전송의 관계를 맺고 후속 리스·영수증을 저장하는 형식을 유지한다.</summary>
     public void Configure(EntityTypeBuilder<OpenInvitationPushDeliveryEntity> b)
     {
         b.ToTable("open_invitation_push_delivery");

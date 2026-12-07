@@ -7,6 +7,7 @@ namespace TranslaCat.Chat.ApiTests;
 
 public sealed class ReadPersistencePrecisionTests
 {
+    /// <summary>UTC 입력을 다음 날의 현지 시각으로 변환한 뒤 저장용 값에서만 1마이크로초 미만의 tick을 절삭하는지 검증한다.</summary>
     [Theory]
     [InlineData(7_244_381, 7_244_380)]
     [InlineData(9_999_999, 9_999_990)]
@@ -18,7 +19,7 @@ public sealed class ReadPersistencePrecisionTests
         var localTime = new ChatReadLocalTime(zone);
         var instant = new DateTimeOffset(2026, 9, 26, 20, 34, 56, TimeSpan.Zero).AddTicks(ticks);
 
-        // 실행
+        // 같은 UTC 입력을 저장용과 일반 변환에 각각 전달해야 절삭의 적용 범위를 비교할 수 있다.
         var persisted = localTime.FromUtcForReadPersistence(instant);
         var unmodified = localTime.FromUtc(instant);
 
@@ -29,6 +30,7 @@ public sealed class ReadPersistencePrecisionTests
         Assert.Equal(localSecond.AddTicks(ticks), unmodified);
     }
 
+    /// <summary>새 읽음 위치를 받은 PATCH가 마이크로초 단위 시각을 저장 요청과 HTTP 응답 및 두 이벤트에 전달하는지 검증한다.</summary>
     [Fact]
     public async Task Http_advance_supplies_microsecond_clock_to_policy_and_both_read_events()
     {
@@ -36,7 +38,7 @@ public sealed class ReadPersistencePrecisionTests
         var clock = new PrecisionTimeProvider();
         await using var fixture = await ReadHttpFixture.StartAsync(timeProvider: clock);
 
-        // 실행
+        // 현재 위치보다 큰 ID를 요청해 새 읽음 시각을 만들고, 동일한 요청의 응답 본문을 읽는다.
         using var response = await fixture.PatchAsync("{\"lastReadMessageId\":101}");
         var body = (await ReadHttpFixture.ReadJsonAsync(response)).GetProperty("body");
 
@@ -46,10 +48,15 @@ public sealed class ReadPersistencePrecisionTests
         Assert.Equal(new DateTime(2026, 9, 26, 12, 34, 56).AddTicks(7_244_380), fixture.Transaction.CommittedCursor?.LastReadAt);
         Assert.Equal(1, fixture.Transaction.SaveCount);
         Assert.Equal(2, fixture.Transaction.DeliveredPayloads.Count);
-        Assert.Equal(body.GetProperty("lastReadAt").GetString(), fixture.Transaction.DeliveredPayloads[0].GetProperty("lastReadAt").GetString());
-        Assert.Equal(body.GetProperty("lastReadAt").GetString(), fixture.Transaction.DeliveredPayloads[1].GetProperty("readAt").GetString());
+        Assert.Equal(
+            body.GetProperty("lastReadAt").GetString(),
+            fixture.Transaction.DeliveredPayloads[0].GetProperty("lastReadAt").GetString());
+        Assert.Equal(
+            body.GetProperty("lastReadAt").GetString(),
+            fixture.Transaction.DeliveredPayloads[1].GetProperty("readAt").GetString());
     }
 
+    /// <summary>현재와 같은 메시지 ID를 요청하면 기존 100ns 읽음 시각을 저장 없이 응답과 본인 이벤트에 유지하는지 검증한다.</summary>
     [Fact]
     public async Task Http_noop_preserves_existing_sub_microsecond_cursor_time_and_formatter_precision()
     {
@@ -61,7 +68,7 @@ public sealed class ReadPersistencePrecisionTests
             Cursor = new ReadCursor(101, previous)
         };
 
-        // 실행
+        // 사전에 저장한 위치와 같은 ID를 요청해 시각을 갱신하지 않는 경로로 진입한다.
         using var response = await fixture.PatchAsync("{\"lastReadMessageId\":101}");
         var body = (await ReadHttpFixture.ReadJsonAsync(response)).GetProperty("body");
 
@@ -69,12 +76,17 @@ public sealed class ReadPersistencePrecisionTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(0, fixture.Transaction.SaveCount);
         Assert.Equal("2026-09-21T01:02:03.724438100Z", body.GetProperty("lastReadAt").GetString());
-        Assert.Equal(new ChatReadTimestampFormatter(TimeZoneInfo.Utc).Format(previous), body.GetProperty("lastReadAt").GetString());
-        Assert.Equal(body.GetProperty("lastReadAt").GetString(), Assert.Single(fixture.Transaction.DeliveredPayloads).GetProperty("lastReadAt").GetString());
+        Assert.Equal(
+            new ChatReadTimestampFormatter(TimeZoneInfo.Utc).Format(previous),
+            body.GetProperty("lastReadAt").GetString());
+        Assert.Equal(
+            body.GetProperty("lastReadAt").GetString(),
+            Assert.Single(fixture.Transaction.DeliveredPayloads).GetProperty("lastReadAt").GetString());
     }
 
     private sealed class PrecisionTimeProvider : TimeProvider
     {
+        /// <summary>저장 정규화 여부를 구분할 수 있도록 100ns가 남은 고정 UTC 시각을 돌려준다.</summary>
         public override DateTimeOffset GetUtcNow()
         {
             return new DateTimeOffset(2026, 9, 26, 12, 34, 56, TimeSpan.Zero).AddTicks(7_244_381);

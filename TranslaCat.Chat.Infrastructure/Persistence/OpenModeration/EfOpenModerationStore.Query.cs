@@ -7,6 +7,10 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.OpenModeration;
 
 public sealed partial class EfOpenModerationStore
 {
+    /// <summary>
+    /// 공개방 관리자에게 해당 방의 차단 내역을 최신 ID부터 반환한다.
+    /// 검색어, 커서와 페이지 크기는 기존 업무 한계를 따른다. 다음 페이지가 있을 때 마지막 결과 ID를 경계로 준다.
+    /// </summary>
     public async Task<OpenBanList> ListAsync(long actorId, long roomId, string? keyword, long? cursorId, int? size, CancellationToken token)
     {
         await using var context = await contexts.CreateDbContextAsync(token);
@@ -52,6 +56,7 @@ public sealed partial class EfOpenModerationStore
         }
 
         // 대상 닉네임/프로필은 ban 시점 snapshot, actor 닉네임은 현재 방별 프로필이다.
+        // 차단·권한·페이지 요청을 먼저 확인한 뒤 그 방의 레코드에만 필터를 적용한다.
         var query = from ban in context.OpenChatBans
                     join member in context.ChatRoomMembers on ban.BannedByMemberId equals member.Id
                     join profile in context.OpenChatMemberProfiles on member.Id equals profile.ChatRoomMemberId
@@ -73,6 +78,7 @@ public sealed partial class EfOpenModerationStore
                 || row.Ban.TargetMemberCode.ToLower().Contains(lowered));
         }
 
+        // 한 건을 더 읽어 다음 페이지 여부를 확인하고 그 여분은 반환 목록에 넣지 않는다.
         var fetched = await query.OrderByDescending(row => row.Ban.Id).Take(requested + 1).ToListAsync(token);
         var items = new List<OpenBanItem>();
         foreach (var row in fetched.Take(requested))

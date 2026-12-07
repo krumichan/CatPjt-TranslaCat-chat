@@ -10,6 +10,9 @@ public class ReadCursorTests
     private static readonly DateTime RequestedReadAt =
         new(2026, 9, 26, 11, 0, 0, DateTimeKind.Unspecified);
 
+    /// <summary>
+    /// 메시지 ID가 없는 커서에 첫 읽음을 적용하면 새 ID와 요청 시각을 반환하며 원본 값을 보존하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -30,6 +33,9 @@ public class ReadCursorTests
         Assert.Equal(previousTime, cursor.LastReadAt);
     }
 
+    /// <summary>
+    /// 건너뛴 ID와 큰 long 값을 포함해 더 큰 ID에 전진할 때 원래 정수와 시각을 보존하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(10L, 11L)]
     [InlineData(10L, 1000L)]
@@ -52,6 +58,9 @@ public class ReadCursorTests
         Assert.Equal(RequestedReadAt, result.Cursor.LastReadAt);
     }
 
+    /// <summary>
+    /// 중복 또는 역순 ID로 요청하면 시각이 더 늦어도 커서와 기존 읽음 시각을 유지하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(42L, 42L)]
     [InlineData(42L, 41L)]
@@ -74,6 +83,9 @@ public class ReadCursorTests
         Assert.Equal(PreviousReadAt, result.Cursor.LastReadAt);
     }
 
+    /// <summary>
+    /// 입력 ID가 없으면 기존 ID와 시각의 null 여부에 관계없이 커서를 변경하지 않는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(null, false)]
     [InlineData(null, true)]
@@ -96,6 +108,9 @@ public class ReadCursorTests
         Assert.Equal(previousTime, result.Cursor.LastReadAt);
     }
 
+    /// <summary>
+    /// 기존 읽음 시각이 null인 커서의 중복 및 역순 요청에서 null이 유지되는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(42L)]
     [InlineData(41L)]
@@ -113,6 +128,9 @@ public class ReadCursorTests
         Assert.Null(result.Cursor.LastReadAt);
     }
 
+    /// <summary>
+    /// 더 큰 ID로 전진할 때 기존 null 읽음 시각을 요청 시각으로 대체하는지 검증한다.
+    /// </summary>
     [Fact]
     public void ReadCursor_should_replace_null_read_time_when_advancing()
     {
@@ -128,6 +146,9 @@ public class ReadCursorTests
         Assert.Equal(RequestedReadAt, result.Cursor.LastReadAt);
     }
 
+    /// <summary>
+    /// 더 큰 ID와 더 이른 시각을 함께 받으면 전달된 틱과 시간대 종류를 그대로 적용하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(DateTimeKind.Unspecified)]
     [InlineData(DateTimeKind.Utc)]
@@ -148,6 +169,9 @@ public class ReadCursorTests
         Assert.Equal(kind, result.Cursor.LastReadAt?.Kind);
     }
 
+    /// <summary>
+    /// 도메인 커서는 signed long 순서만 사용하며 0과 음수 값도 현재 ID에 따라 전진 대상으로 허용하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(null, 0L)]
     [InlineData(null, long.MinValue)]
@@ -168,6 +192,9 @@ public class ReadCursorTests
         Assert.Equal(RequestedReadAt, result.Cursor.LastReadAt);
     }
 
+    /// <summary>
+    /// 전진·중복·역순·null 요청을 연속으로 받았을 때 매 요청의 ID와 시각이 기대 상태로 이어지는지 검증한다.
+    /// </summary>
     [Fact]
     public void ReadCursor_should_preserve_cursor_and_time_at_each_sequential_step()
     {
@@ -208,6 +235,9 @@ public class ReadCursorTests
         }
     }
 
+    /// <summary>
+    /// 동일한 ID 집합의 순서마다 최종 ID는 최댓값으로, 읽음 시각은 그 값이 도착한 때로 수렴하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(10L, 20L, 30L, 3)]
     [InlineData(10L, 30L, 20L, 2)]

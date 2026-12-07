@@ -5,6 +5,7 @@ namespace TranslaCat.Chat.Api.ServiceAuthentication;
 
 public static class ChatServiceAuthenticationExtensions
 {
+    /// <summary>서비스 수신 인증과 계정 조회용 HTTP를 설정한다. 활성화한 경우에만 실제 계정 resolver를 연결한다.</summary>
     public static IServiceCollection AddChatServiceAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<ChatServiceIngressOptions>(configuration.GetSection(ChatServiceIngressOptions.SectionName));

@@ -6,6 +6,7 @@ public static class ChatDatabaseTarget
 {
     public const string DefaultCatalog = "translacat_chat";
 
+    /// <summary>CHAT 연결 문자열을 검증해 반환한다. 원격 접속 전에 전용 카탈로그를 요구하고 명시한 테스트 모드에서만 고립 카탈로그를 허용한다.</summary>
     public static string Validate(string connectionString, bool allowIsolatedTestCatalog = false)
     {
         MySqlConnectionStringBuilder connection;
@@ -19,6 +20,7 @@ public static class ChatDatabaseTarget
             throw new InvalidOperationException("CHAT DB 연결 설정 형식이 올바르지 않습니다.");
         }
 
+        // 파싱한 구조에서만 카탈로그와 서버를 검사해 원본 연결 문자열 값을 오류에 노출하지 않는다.
         var catalog = connection.Database;
         var isolatedTest = allowIsolatedTestCatalog
             && System.Text.RegularExpressions.Regex.IsMatch(catalog, "^translacat_chat_test_[a-f0-9]{32}$");

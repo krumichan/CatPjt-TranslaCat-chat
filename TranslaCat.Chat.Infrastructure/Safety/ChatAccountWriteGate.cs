@@ -14,6 +14,7 @@ public sealed class ChatAccountWriteGateEntity
 }
 internal sealed class ChatAccountWriteGateConfiguration : IEntityTypeConfiguration<ChatAccountWriteGateEntity>
 {
+    /// <summary>계정 ID가 직접 지정되는 쓰기 잠금 행을 EF 모델에 매핑한다.</summary>
     public void Configure(EntityTypeBuilder<ChatAccountWriteGateEntity> builder)
     {
         builder.ToTable("chat_account_write_gate");
@@ -24,6 +25,10 @@ internal sealed class ChatAccountWriteGateConfiguration : IEntityTypeConfigurati
 
 public static class ChatAccountWriteGate
 {
+    /// <summary>
+    /// 명시적 DB 트랜잭션에서 양수 계정의 쓰기 잠금을 고정 순서로 획득한다.
+    /// 삭제 처리로 표시된 호출만 현재 삭제 기록 검사를 생략한다. 호출자는 잠금을 보유한 트랜잭션에서만 해당 데이터를 바꿔야 한다.
+    /// </summary>
     public static async Task AcquireAsync(ChatDbContext db, IEnumerable<long> accounts, CancellationToken token, bool deletion = false)
     {
         if (db.Database.CurrentTransaction is null)
@@ -34,6 +39,8 @@ public static class ChatAccountWriteGate
             db.LockedSafetyAccounts.Clear();
             db.SafetyGateTransactionId = db.Database.CurrentTransaction.TransactionId;
         }
+
+        // 현재 트랜잭션만 잠금 증명에 사용할 수 있게 정리한 뒤, 계정 목록을 중복 없이 같은 순서로 고정한다.
         long[] ids = accounts.Where(id => id > 0).Distinct().Order().ToArray();
         if (ids.Length > 2000)
             throw new ChatSafetyException("CHAT_SAFETY_INVALID", "대상 계정 수를 확인해 주세요.");
@@ -47,6 +54,8 @@ public static class ChatAccountWriteGate
             _ = await db.ChatAccountWriteGates.FromSqlInterpolated($"SELECT * FROM chat_account_write_gate WHERE user_id={id} FOR UPDATE").SingleAsync(token);
             db.LockedSafetyAccounts.Add(id);
         }
+
+        // 삭제 처리도 같은 잠금을 사용하되, 이미 삭제를 시작한 계정을 정리하는 작업은 별도 조건으로 진행한다.
         if (deletion)
             return;
 
@@ -58,6 +67,7 @@ public static class ChatAccountWriteGate
         }
     }
 
+    /// <summary>현재 트랜잭션에서 해당 계정 잠금이 획득됐는지 확인한다. 이전 트랜잭션의 기록은 인정하지 않는다.</summary>
     public static void RequireHeld(ChatDbContext db, long userId)
     {
         if (db.Database.CurrentTransaction is null || db.SafetyGateTransactionId != db.Database.CurrentTransaction.TransactionId

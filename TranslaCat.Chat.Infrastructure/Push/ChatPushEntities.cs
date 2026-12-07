@@ -104,6 +104,7 @@ public sealed class ChatPushDeliveryEntity
 
 internal sealed class ChatPushOutboxConfiguration : IEntityTypeConfiguration<ChatPushOutboxEntity>
 {
+    /// <summary>메시지·수신자별 푸시 대기 항목 하나를 보장하고 실행 예정 시각과 리스 조회 인덱스를 등록한다.</summary>
     public void Configure(EntityTypeBuilder<ChatPushOutboxEntity> b)
     {
         b.ToTable("chat_push_outbox");
@@ -128,6 +129,7 @@ internal sealed class ChatPushOutboxConfiguration : IEntityTypeConfiguration<Cha
 
 internal sealed class ChatPushDeliveryConfiguration : IEntityTypeConfiguration<ChatPushDeliveryEntity>
 {
+    /// <summary>대기 항목과 설치별 전송의 유일성, 계정 바인딩 버전과 영수증 일정을 저장 모델에 매핑한다.</summary>
     public void Configure(EntityTypeBuilder<ChatPushDeliveryEntity> b)
     {
         b.ToTable("chat_push_delivery");

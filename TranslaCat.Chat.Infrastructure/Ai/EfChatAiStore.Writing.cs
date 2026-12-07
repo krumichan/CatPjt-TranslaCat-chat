@@ -10,6 +10,10 @@ namespace TranslaCat.Chat.Infrastructure.Ai;
 
 public sealed partial class EfChatAiStore
 {
+    /// <summary>
+    /// 현재 방과 요청·시도의 유효성을 다시 확인한 뒤 AI 답변과 관련 대기 작업을 저장한다.
+    /// 중복·취소된 업무는 새 메시지를 만들지 않는다. 알림 전달은 커밋 이후의 별도 단계다.
+    /// </summary>
     public async Task<ChatAiProcessingResult> SaveReplyAsync(ChatAiPlan plan, string reply,
         ChatAiRevivalClaim? revivalClaim, CancellationToken cancellationToken)
     {
@@ -35,6 +39,8 @@ public sealed partial class EfChatAiStore
                 }
                 catch (ChatSafetyException error) when (error.Code == "CHAT_ACCOUNT_DELETED") { return ChatAiProcessingResult.Skipped; }
             }
+
+            // 발신자 보호가 적용되는 경우 계정을 먼저 잠근 뒤 방의 현재 상태와 실행권을 확인한다.
             var room = await LockRoomAsync(db, roomId, cancellationToken);
             if (room is null || !room.Active || room.DeletedAt is not null)
             {
@@ -50,6 +56,7 @@ public sealed partial class EfChatAiStore
                     return ChatAiProcessingResult.Skipped;
             }
 
+            // 현재 발신자가 여전히 유효한 상태에서 같은 요청 ID의 저장 여부를 묻는다.
             if (await db.ChatMessages.AnyAsync(row => row.AiRequestId == plan.Request.RequestId, cancellationToken))
             {
                 return ChatAiProcessingResult.Duplicate;

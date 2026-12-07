@@ -11,11 +11,13 @@ namespace TranslaCat.Chat.Api.Translation;
 
 public static class ChatTranslationExtensions
 {
+    /// <summary>설정한 번역 큐·작업자·HTTP·저장소와 이벤트 전달 포트를 등록한다. DB와 릴레이는 호스트에서 연결한다.</summary>
     public static IServiceCollection AddChatTranslation(this IServiceCollection services, ChatTranslationOptions options)
     {
         options.Validate();
         services.AddSingleton(options);
         services.AddSingleton(provider => new ChatTranslationContractMapper(provider.GetRequiredService<ChatReadLocalTime>().SourceTimeZone));
+        // 실제 저장·실시간 구성의 유무를 사용할 때 평가하도록 큐의 준비 조건을 전달한다.
         services.AddSingleton(provider => new ChatTranslationQueue(options, () =>
         {
             var registered = provider.GetRequiredService<IServiceProviderIsService>();

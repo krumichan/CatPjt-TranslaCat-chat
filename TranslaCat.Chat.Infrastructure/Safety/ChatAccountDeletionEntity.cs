@@ -52,6 +52,7 @@ public sealed class ChatAccountDeletionObjectEntity
 
 internal sealed class ChatAccountDeletionConfiguration : IEntityTypeConfiguration<ChatAccountDeletionEntity>
 {
+    /// <summary>사용자별 탈퇴 기록과 작업 ID의 유일성, 요청·완료 시각의 기존 정밀도를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatAccountDeletionEntity> builder)
     {
         builder.ToTable("chat_account_deletion");
@@ -67,6 +68,7 @@ internal sealed class ChatAccountDeletionConfiguration : IEntityTypeConfiguratio
 
 internal sealed class ChatAccountDeletionObjectConfiguration : IEntityTypeConfiguration<ChatAccountDeletionObjectEntity>
 {
+    /// <summary>사용자와 객체 키별 제거 대기 항목, 완료 여부와 다음 시도 시각 조회를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatAccountDeletionObjectEntity> builder)
     {
         builder.ToTable("chat_account_deletion_object");

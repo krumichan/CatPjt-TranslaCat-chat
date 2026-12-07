@@ -4,6 +4,7 @@ namespace TranslaCat.Chat.ApiTests;
 
 public sealed class TranslationCircuitTests
 {
+    // 최소 열 번을 모은 뒤 실패가 60% 이상일 때만 다음 호출을 차단하는지 확인한다.
     [Theory]
     [InlineData(5, false)]
     [InlineData(6, true)]
@@ -36,6 +37,7 @@ public sealed class TranslationCircuitTests
         }
     }
 
+    // 동일한 성공 표본이라도 실제 수행 시간이 60초를 넘는 느린 호출인지 판단하는 경계를 확인한다.
     [Theory]
     [InlineData(60, false)]
     [InlineData(61, true)]
@@ -66,6 +68,7 @@ public sealed class TranslationCircuitTests
         }
     }
 
+    // 반열림에서 열 개까지만 예약하고 취소한 한 자리를 다음 성공 호출에 재사용할 수 있는지 확인한다.
     [Fact]
     public async Task Half_open_limits_concurrent_permits_to_ten_and_returns_cancelled_permit()
     {
@@ -83,6 +86,7 @@ public sealed class TranslationCircuitTests
         var cancelled = circuit.ExecuteAsync(token => gate.Task.WaitAsync(token), cancellation.Token);
         var pending = Enumerable.Range(0, 9).Select(_ => circuit.ExecuteAsync(_ => gate.Task, default)).ToArray();
         await Assert.ThrowsAsync<ChatCircuitOpenException>(() => SucceedAsync(circuit));
+        // 열한 번째가 차단된 상태에서 한 요청만 취소해 회로의 실패 표본과 허가 반납을 구분한다.
         cancellation.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
         var replacement = circuit.ExecuteAsync(_ => gate.Task, default);
@@ -93,6 +97,7 @@ public sealed class TranslationCircuitTests
         Assert.Equal(1, await SucceedAsync(circuit));
     }
 
+    // 반열림의 실패 비율이 한도를 넘으면 회로가 다시 열려 같은 대기 시간을 적용하는지 확인한다.
     [Fact]
     public async Task Half_open_failure_threshold_reopens_for_another_ten_seconds()
     {
@@ -118,6 +123,7 @@ public sealed class TranslationCircuitTests
         Assert.Equal(1, await SucceedAsync(circuit));
     }
 
+    // 회로가 복구된 뒤 이전 상태에서 시작한 호출이 실패해도 새 회로의 통계에 합산되지 않는지 확인한다.
     [Fact]
     public async Task Old_inflight_failure_cannot_change_a_recovered_generation()
     {

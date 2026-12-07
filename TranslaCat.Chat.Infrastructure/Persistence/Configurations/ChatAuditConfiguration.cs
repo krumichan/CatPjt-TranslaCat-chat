@@ -6,6 +6,10 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal static class ChatAuditConfiguration
 {
+    /// <summary>
+    /// 호출자가 공급하는 생성값과 선택적 갱신 감사값을 기존 스키마에 매핑한다.
+    /// 생성 필드는 저장 후 수정되지 않는다. 시각의 생성과 시간대 변환은 호출자가 맡는다.
+    /// </summary>
     public static void Configure<TEntity>(
         EntityTypeBuilder<TEntity> builder,
         bool includesUpdateAudit)
@@ -25,6 +29,7 @@ internal static class ChatAuditConfiguration
             .IsRequired()
             .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
 
+        // 생성 감사값을 공통으로 설정한 뒤 해당 열을 갖는 모델에만 갱신 감사값을 추가한다.
         if (!includesUpdateAudit)
         {
             return;

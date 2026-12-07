@@ -6,6 +6,10 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.AiManagement;
 
 public static class EfChatAiSystemSettings
 {
+    /// <summary>
+    /// 호출자 DB 트랜잭션에서 전역 DEFAULT 설정을 읽고 필요하면 생성하거나 과거의 0/0 지연 값을 보정한다.
+    /// 정상 읽기는 추적하지 않는다. 관리 수정에서는 잠근 뒤 엔터티를 추적해 돌려준다.
+    /// </summary>
     public static async Task<ChatAiSystemSettingEntity> GetOrCreateWithinAsync(
         ChatDbContext db, DateTime now, string? audit, CancellationToken token, bool forUpdate = false)
     {
@@ -30,6 +34,8 @@ public static class EfChatAiSystemSettings
             VALUES ('DEFAULT', {value.MaxAiMembersPerRoom}, {value.ConversationResponseRate}, {value.ConversationCooldownSeconds}, {value.ConversationMinHumanMessagesAfterAi}, {value.ResponseDelayEnabled}, {value.ResponseDelayMinMillis}, {value.ResponseDelayMaxMillis}, {value.RevivalFirstDelayHours}, {value.RevivalSecondDelayHours}, {value.RevivalThirdDelayHours}, {value.RevivalAllowedStartTime}, {value.RevivalAllowedEndTime}, {value.ContextMaxMessages}, {value.ContextMaxCharacters}, {value.ReplyMaxCharacters}, {value.MentionRateLimitCount}, {value.MentionRateLimitWindowSeconds}, {now}, {now}, {audit}, {audit})
             ON DUPLICATE KEY UPDATE id = 'DEFAULT'
             """, token);
+
+        // 기본 행이 존재하는 상태를 확정한 다음 현재 행을 잠금 조회해서만 수정하거나 보정한다.
         var rows = await db.ChatAiSystemSettings.FromSqlRaw(
             "SELECT * FROM chat_ai_system_setting WHERE id = 'DEFAULT' FOR UPDATE").AsNoTracking().ToListAsync(token);
         var entity = rows.Single();
@@ -46,6 +52,7 @@ public static class EfChatAiSystemSettings
         return entity;
     }
 
+    /// <summary>저장 행에서 정책으로 노출하는 현재 옵션을 복사해 반환한다.</summary>
     public static ChatAiSystemSettings Map(ChatAiSystemSettingEntity entity)
     {
         return new()
@@ -70,6 +77,7 @@ public static class EfChatAiSystemSettings
         };
     }
 
+    /// <summary>이미 정책에서 검증한 옵션을 저장 행에 반영한다. 감사 정보와 커밋은 호출자가 처리한다.</summary>
     public static void Apply(ChatAiSystemSettingEntity entity, ChatAiSystemSettings value)
     {
         entity.MaxAiMembersPerRoom = value.MaxAiMembersPerRoom;

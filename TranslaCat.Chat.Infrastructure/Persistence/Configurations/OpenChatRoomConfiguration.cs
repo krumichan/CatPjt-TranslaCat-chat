@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class OpenChatRoomConfiguration : IEntityTypeConfiguration<OpenChatRoomEntity>
 {
+    /// <summary>채팅방과 공개방 설정의 일대일 관계, 공개·종료 상태 조회 인덱스를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<OpenChatRoomEntity> builder)
     {
         builder.ToTable("open_chat_room");

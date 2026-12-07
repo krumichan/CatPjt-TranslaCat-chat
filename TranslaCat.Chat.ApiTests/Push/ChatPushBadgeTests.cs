@@ -21,6 +21,7 @@ public sealed class ChatPushBadgeTests
     }
 
     [Fact]
+    // 요약 조회 실패에서 배지가 생략되고 호출자 취소는 그대로 전달되는지 확인한다.
     public async Task Failed_summary_omits_badge_instead_of_claiming_zero_and_cancellation_propagates()
     {
         // 준비
@@ -35,6 +36,7 @@ public sealed class ChatPushBadgeTests
     }
 
     [Fact]
+    // 두 푸시 형식에서 배지가 데이터 식별 필드 바깥에 있고 값이 없을 때만 키가 생략되는지 확인한다.
     public void Both_payload_versions_keep_badge_outside_identity_and_omit_unavailable_count()
     {
         // 준비
@@ -78,6 +80,7 @@ internal sealed class BadgeSummaryStore : IChatNotificationStore
     {
         get; set;
     }
+    // 테스트의 조회 대상과 횟수를 기록한 뒤 지정한 오류 또는 고정 요약을 반환한다.
     public Task<ChatNotificationSummary> GetSummaryAsync(long userId, CancellationToken token)
     {
         Calls++;

@@ -10,6 +10,7 @@ namespace TranslaCat.Chat.ApiTests.Push;
 public sealed class OpenInvitationPushContractTests
 {
     [Fact]
+    // 초대의 긴 ID를 정확한 문자열로 전송하고 기존 메시지 푸시의 직렬화가 유지되는지 확인한다.
     public void Large_ids_are_exact_decimal_strings_and_old_message_payload_remains_byte_compatible()
     {
         // 준비
@@ -38,6 +39,7 @@ public sealed class OpenInvitationPushContractTests
     }
 
     [Fact]
+    // 기존 푸시 설정을 켰을 때만 초대 작업자가 등록되고 기존 서비스 등록을 유지하는지 확인한다.
     public void Invitation_worker_follows_existing_explicit_push_flag_and_additive_DI_registration()
     {
         // 준비

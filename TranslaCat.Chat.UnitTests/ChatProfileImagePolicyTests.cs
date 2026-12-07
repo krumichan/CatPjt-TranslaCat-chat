@@ -8,6 +8,7 @@ public sealed class ChatProfileImagePolicyTests
     [InlineData("jpg", "IMAGE/JPEG; charset=binary", "image/jpeg")]
     [InlineData("png", "application/octet-stream", "image/png")]
     [InlineData("webp", null, "image/webp")]
+    // 바이너리의 표식과 선언 MIME에 따라 실제 디코딩 없이 기존 파일 확장자와 타입을 반환하는지 확인한다.
     public void Signature_and_declared_type_use_source_policy_without_decoding_image(string extension, string? declared, string detected)
     {
         // 준비: 원본처럼 signature만 있는 합성 bytes도 검사에 통과한다. decode 검증으로 보고하지 않는다.
@@ -32,6 +33,7 @@ public sealed class ChatProfileImagePolicyTests
     [InlineData("invalid", "PROFILE_IMAGE_INVALID_BINARY")]
     [InlineData("mismatch", "PROFILE_IMAGE_CONTENT_TYPE_MISMATCH")]
     [InlineData("unsupported", "PROFILE_IMAGE_UNSUPPORTED_CONTENT_TYPE")]
+    // 빈 파일, 인식할 수 없는 내용, 타입 불일치와 비지원 타입이 각 기존 오류를 반환하는지 확인한다.
     public void Validation_rejections_preserve_source_error_codes(string scenario, string code)
     {
         // 준비
@@ -46,6 +48,7 @@ public sealed class ChatProfileImagePolicyTests
     [Theory]
     [InlineData(ChatProfileImageKind.Profile, 5)]
     [InlineData(ChatProfileImageKind.Background, 10)]
+    // 프로필과 배경 이미지의 최대 바이트 크기를 허용하고 한 바이트를 넘으면 거절하는지 확인한다.
     public void Size_limit_is_inclusive_and_checks_binary_length(ChatProfileImageKind kind, int mebibytes)
     {
         // 준비

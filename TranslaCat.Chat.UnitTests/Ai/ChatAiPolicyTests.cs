@@ -19,6 +19,7 @@ public sealed class ChatAiPolicyTests
     [InlineData("𐐀@Mika", "Mika", false)]
     [InlineData("@M.i+!", "M.i+", true)]
     [InlineData(" ", "Mika", false)]
+    // 닉네임의 명시적 호출과 한국어 조사는 허용하되 다른 닉네임이나 주소의 일부를 호출로 처리하지 않는지 확인한다.
     public void Mention_boundaries_preserve_explicit_names_and_known_korean_particles(string content, string nickname, bool expected)
     {
         // 준비 / 실행
@@ -28,6 +29,7 @@ public sealed class ChatAiPolicyTests
         Assert.Equal(expected, result);
     }
 
+    // 높은 32비트가 있는 메시지 ID도 Java long 해시와 동일한 후보 위치를 선택하는지 확인한다.
     [Theory]
     [InlineData(1L, 3, 1)]
     [InlineData(4294967296L, 3, 1)]
@@ -41,6 +43,7 @@ public sealed class ChatAiPolicyTests
         Assert.Equal(expected, result);
     }
 
+    // 보조 평면 문자도 한 글자로 세고 난수 비율이 범위를 벗어나면 가까운 경계값으로 제한하는지 확인한다.
     [Theory]
     [InlineData("😀", 1, 2104)]
     [InlineData("가", 0, 1200)]
@@ -55,6 +58,7 @@ public sealed class ChatAiPolicyTests
         Assert.Equal(TimeSpan.FromMilliseconds(expectedMillis), result);
     }
 
+    // 긴 메시지의 지연은 최대값을 넘지 않고 0.5의 반올림은 기존 Java 결과와 같은지 확인한다.
     [Fact]
     public void Long_response_delay_remains_bounded_and_java_rounding_is_not_bankers_rounding()
     {
@@ -75,6 +79,7 @@ public sealed class ChatAiPolicyTests
     [InlineData(10, true)]
     [InlineData(21, true)]
     [InlineData(22, false)]
+    // 허용 구간의 시작은 포함하고 끝에서는 실행하지 않는 시간 경계를 확인한다.
     public void Revival_window_includes_start_and_excludes_end(int hour, bool expected)
     {
         // 준비
@@ -87,6 +92,7 @@ public sealed class ChatAiPolicyTests
         Assert.Equal(expected, result);
     }
 
+    // 다음 실행은 최소 지연을 지키고 허용된 다음 날 구간으로 이동하며 같은 입력에서 같은 시각을 얻는지 확인한다.
     [Fact]
     public void Revival_distribution_preserves_minimum_delay_and_next_allowed_day()
     {
@@ -105,6 +111,7 @@ public sealed class ChatAiPolicyTests
         Assert.InRange(first.TimeOfDay, TimeSpan.FromHours(10), TimeSpan.FromHours(22) - TimeSpan.FromTicks(1));
     }
 
+    // 실패 후 재시도는 후보 시간을 다시 분산하지 않고 다음 허용 구간의 시작으로 이동하는지 확인한다.
     [Fact]
     public void Revival_retry_does_not_distribute_and_moves_to_next_window_start()
     {
