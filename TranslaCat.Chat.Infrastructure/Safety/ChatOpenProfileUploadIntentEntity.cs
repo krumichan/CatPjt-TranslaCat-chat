@@ -40,6 +40,7 @@ public sealed class ChatOpenProfileUploadIntentEntity
 
 internal sealed class ChatOpenProfileUploadIntentConfiguration : IEntityTypeConfiguration<ChatOpenProfileUploadIntentEntity>
 {
+    /// <summary>회원의 이미지 쓰기 의도를 저장하고 사용자·키 유일성과 다음 재시도 시각을 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatOpenProfileUploadIntentEntity> builder)
     {
         builder.ToTable("chat_open_profile_upload_intent");

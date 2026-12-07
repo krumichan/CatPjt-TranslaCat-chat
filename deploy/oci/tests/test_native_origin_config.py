@@ -19,18 +19,21 @@ SELECTED={'DeployError','need','one_line','origin','is_canonical_native_origin',
           'env_text','connection','write','materialize','mobile_push','chat_safety','parse_runtime_config'}
 
 
+# 지정한 배포 정의만 읽어 오프라인에서 검증한다. 필요한 정의가 누락되면 실행 전에 테스트를 실패시킨다.
 def source_namespace():
     # Linux 전용 fcntl import 없이 실제 함수 본문을 그대로 실행한다. 배포·locking 검증 성공으로 취급하지 않는다.
     tree=ast.parse((HERE/'deploy.py').read_text(encoding='utf-8'))
     selected=[node for node in tree.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in SELECTED]
     if {node.name for node in selected}!=SELECTED:
         raise AssertionError('required source function missing')
+    # 선택한 함수가 모두 있을 때만 예상 모듈 의존성을 공급하고 실제 구문을 컴파일한다.
     values={'__name__':'portable_deployment_functions','Path':Path,'re':re,'ipaddress':ipaddress,
             'urlparse':urlparse,'os':os,'json':json}
     exec(compile(ast.Module(body=selected,type_ignores=[]),str(HERE/'deploy.py'),'exec'),values)
     return values
 
 
+# 서비스의 합성 설정을 기존 fixture와 같은 형태로 만든다. 운영 설정 파일은 읽지 않는다.
 def fixture_config(service='chat'):
     # 기존 Linux fixture의 합성 설정 factory를 재사용한다. 운영 JSON은 읽지 않는다.
     tree=ast.parse((HERE/'tests/test_deployment.py').read_text(encoding='utf-8'))
@@ -52,6 +55,7 @@ class NativeOriginTests(unittest.TestCase):
             with self.subTest(case=value):
                 self.assertTrue(self.subject['is_canonical_native_origin'](value))
 
+    # 정규화가 필요한 값과 허용하지 않는 주소 요소가 포함된 입력을 모두 거절하는지 확인한다.
     def test_invalid_values_and_noncanonical_origins(self):
         # 준비
         values=[None,False,1,[],{},'', ' ', '*','null','http://native.fixture.invalid',
@@ -76,6 +80,7 @@ class NativeOriginTests(unittest.TestCase):
             with self.assertRaises(self.subject['DeployError']):
                 self.subject['native_origin']({'browser_origin':'https://web.fixture.invalid','native_origin':value})
 
+    # CHAT의 선택 origin 한 줄만 달라지며 공개 CA, 자격 파일과 LL·마이그레이션 출력이 같은지 확인한다.
     def test_materialize_changes_only_the_selected_runtime_record(self):
         # 준비: Linux의 공개 CA 읽기와 ownership만 fixture로 대체하고 실제 serializer 본문·파일 쓰기를 사용한다.
         subject=self.subject

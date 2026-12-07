@@ -11,6 +11,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
     private readonly string keyPrefix;
     private readonly TimeProvider timeProvider;
 
+    /// <summary>Redis 네임스페이스, 접속 상태 옵션과 밀리초 계산에 사용할 시계를 설정한다.</summary>
     public RedisChatPresenceStore(
         IConnectionMultiplexer connection,
         ChatPresenceOptions options,
@@ -25,6 +26,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
         this.timeProvider = timeProvider;
     }
 
+    /// <summary>세션을 기록하고 만료 세션을 제외한 현재 활성 세션 수를 반환한다.</summary>
     public async Task<long> RegisterSessionAsync(long userId, string sessionId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
@@ -32,6 +34,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
             SessionArguments(userId, sessionId), cancellationToken);
     }
 
+    /// <summary>같은 사용자가 소유한 세션의 TTL만 연장한다. 세션이 사라졌거나 소유자가 다르면 false다.</summary>
     public async Task<bool> RefreshSessionAsync(long userId, string sessionId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
@@ -39,6 +42,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
             SessionArguments(userId, sessionId), cancellationToken) == 1;
     }
 
+    /// <summary>지정 세션을 제거하고 만료 세션을 청소한 뒤 남은 세션 수를 반환한다.</summary>
     public async Task<long> RemoveSessionAsync(long userId, string sessionId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
@@ -46,24 +50,28 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
             [sessionId, NowMilliseconds, StateTtlMilliseconds], cancellationToken);
     }
 
+    /// <summary>현재 시각 기준 만료 항목을 제거한 뒤 활성 세션 수를 반환한다.</summary>
     public async Task<long> GetActiveSessionCountAsync(long userId, CancellationToken cancellationToken = default)
     {
         return (long)await EvaluateAsync(CountScript, [UserPrefix(userId) + ":sessions"],
             [NowMilliseconds], cancellationToken);
     }
 
+    /// <summary>활성 세션이 생겨 이전과 다른 온라인 상태를 Redis에 저장한 경우에만 true를 반환한다.</summary>
     public async Task<bool> ClaimOnlineTransitionAsync(long userId, CancellationToken cancellationToken = default)
     {
         return (long)await EvaluateAsync(ClaimOnlineScript, TransitionKeys(userId),
             [NowMilliseconds, "ONLINE", StateTtlMilliseconds], cancellationToken) == 1;
     }
 
+    /// <summary>활성 세션이 없고 이전과 다른 오프라인 상태를 Redis에 저장한 경우에만 true를 반환한다.</summary>
     public async Task<bool> ClaimOfflineTransitionAsync(long userId, CancellationToken cancellationToken = default)
     {
         return (long)await EvaluateAsync(ClaimOfflineScript, TransitionKeys(userId),
             [NowMilliseconds, "OFFLINE", StateTtlMilliseconds], cancellationToken) == 1;
     }
 
+    // Redis 전송 직전에 취소를 확인한다. 이미 전송한 Lua 작업은 완료 상태를 수신할 때까지 기다린다.
     private async Task<RedisResult> EvaluateAsync(
         string script,
         RedisKey[] keys,
@@ -77,6 +85,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
         return await database.ScriptEvaluateAsync(script, keys, arguments);
     }
 
+    // 한 번 읽은 UTC 시각을 기준으로 정렬 집합의 만료 점수와 스크립트의 현재 시각을 맞춘다.
     private RedisValue[] SessionArguments(long userId, string sessionId)
     {
         var now = NowMilliseconds;
@@ -103,6 +112,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
     private long NowMilliseconds => timeProvider.GetUtcNow().ToUnixTimeMilliseconds();
     private long StateTtlMilliseconds => (long)options.TransitionStateTtl.TotalMilliseconds;
 
+    // 세션의 시간값과 검색 인덱스가 따로 갱신되지 않도록 한 Lua 호출에 묶는다.
     private const string RegisterScript = """
         redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[5])
         redis.call('PSETEX', KEYS[1], ARGV[3], ARGV[1])
@@ -114,6 +124,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
         return redis.call('ZCARD', KEYS[2])
         """;
 
+    // 세션 소유자를 확인하고 나서만 해당 인덱스와 TTL을 함께 연장한다.
     private const string RefreshScript = """
         local owner = redis.call('GET', KEYS[1])
         if not owner or owner ~= ARGV[1] then
@@ -167,6 +178,7 @@ public sealed class RedisChatPresenceStore : IChatPresenceStore
         return 1
         """;
 
+    // 만료 정리가 끝난 집합으로 오프라인 전이 여부를 결정한다.
     private const string ClaimOfflineScript = """
         redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
         if redis.call('ZCARD', KEYS[1]) > 0 then

@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence;
 
 public sealed class ChatDesignTimeDbContextFactory : IDesignTimeDbContextFactory<ChatDbContext>
 {
+    /// <summary>명시한 CHAT 전용 연결로 EF 설계 도구에 필요한 컨텍스트를 반환한다. 이 메서드는 웹 런타임을 구성하지 않는다.</summary>
     public ChatDbContext CreateDbContext(string[] args)
     {
         // design-time은 API/worker를 시작하지 않는다. DDL 연결은 명시적인 환경 설정만 사용한다.

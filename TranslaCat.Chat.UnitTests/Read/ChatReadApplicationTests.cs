@@ -13,6 +13,7 @@ public sealed partial class ChatReadApplicationTests
     private static readonly DateTime PreviousReadAt = new(2026, 9, 21, 13, 0, 0);
     private static readonly DateTime ReadAt = new(2026, 9, 22, 14, 0, 0);
 
+    // 첫 읽음에서 한 번만 저장하고 개인·공개 이벤트와 이전 읽음이 없었다는 상태를 보존하는지 검증한다.
     [Fact]
     public async Task First_cursor_saves_once_and_registers_result_and_nullable_previous_snapshot()
     {
@@ -41,12 +42,15 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal([(UserId, RoomId)], session.CountRequests);
     }
 
+    // 목표 메시지를 바로 조회하며 현재 시각이 이전 읽음보다 빨라도 주입한 값을 그대로 저장하는지 검증한다.
     [Fact]
     public async Task Jump_uses_only_target_message_and_exact_injected_time_even_when_earlier()
     {
         // 준비
         var session = CreateSession(new ReadCursor(40, ReadAt));
         session.AddMessage(Message(900));
+
+        // 더 큰 메시지 ID와 더 이른 시각을 함께 주입해 정렬 기준이 ID라는 점을 구분한다.
         var transaction = new ControlledChatReadTransaction();
         transaction.Enqueue(session);
         session.AllowCommit();
@@ -65,6 +69,7 @@ public sealed partial class ChatReadApplicationTests
             Assert.IsType<ChatMemberReadUpdated>(session.Registered[1]));
     }
 
+    // 기존 읽음 ID 이하인 유효한 요청은 읽음 시각을 유지하고 현재 사용자의 갱신만 전달하는지 검증한다.
     [Theory]
     [InlineData(100L, false)]
     [InlineData(40L, false)]
@@ -94,6 +99,7 @@ public sealed partial class ChatReadApplicationTests
             session.Trace);
     }
 
+    // 개인 알림은 로그인 ID와 수신자를 유지하고 공개 알림은 방 종류에 맞는 식별자를 사용하는지 검증한다.
     [Theory]
     [InlineData(ChatReadRoomType.Direct)]
     [InlineData(ChatReadRoomType.Group)]
@@ -116,6 +122,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(roomType == ChatReadRoomType.Open ? MemberId : null, room.ReaderOpenChatMemberId);
     }
 
+    // 방의 공개 식별자가 없으면 다른 종류의 ID를 공개하지 않고 개인 알림만 전달하는지 검증한다.
     [Theory]
     [InlineData(ChatReadRoomType.Direct)]
     [InlineData(ChatReadRoomType.Group)]
@@ -144,6 +151,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.IsType<ChatReadUpdated>(Assert.Single(session.Delivered));
     }
 
+    // 개인 수신 주소가 누락돼도 사용자 ID를 대신 쓰지 않고 개인 이벤트의 수신 필드를 그대로 두는지 검증한다.
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -168,6 +176,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(2, session.Registered.Count);
     }
 
+    // 자바스크립트 정수 정밀도와 32비트 범위를 넘는 값이 저장·응답·이벤트에서 그대로 유지되는지 검증한다.
     [Theory]
     [InlineData(9007199254740992L, 9007199254740993L)]
     [InlineData(long.MaxValue - 1, long.MaxValue)]
@@ -190,6 +199,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(candidate, Assert.Single(session.Saves).Cursor.LastReadMessageId);
     }
 
+    // 앱 서비스는 저장 세션이 찾은 메시지를 처리하며 HTTP 계층의 양수 검증을 반복하지 않는지 검증한다.
     [Theory]
     [InlineData(0L)]
     [InlineData(-1L)]
@@ -208,6 +218,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal([(RoomId, candidate)], session.MessageRequests);
     }
 
+    // 메시지 생성 시각과 가입 시각이 같아도 읽을 수 있는 경계에 포함되는지 검증한다.
     [Fact]
     public async Task Message_at_exact_join_time_is_readable()
     {
@@ -242,11 +253,14 @@ public sealed partial class ChatReadApplicationTests
         return new(id, RoomId, null, true, JoinedAt.AddMinutes(1));
     }
 
+    // 다음 트랜잭션에 테스트 세션을 연결하고 커밋을 허용한 뒤 고정 시각으로 읽음 요청을 실행한다.
     private static Task<ChatRoomReadResponse> ExecuteCommittedAsync(ControlledChatReadSession session, long candidate)
     {
         var transaction = new ControlledChatReadTransaction();
         transaction.Enqueue(session);
         session.AllowCommit();
+
+        // 세션과 커밋 조건을 먼저 준비해 읽음 정책 자체를 같은 시간으로 반복 검증한다.
         var service = new ChatRoomReadService(transaction, () => ReadAt);
         return service.MarkAsReadAsync(UserId, RoomId, new ChatRoomReadRequest(candidate));
     }

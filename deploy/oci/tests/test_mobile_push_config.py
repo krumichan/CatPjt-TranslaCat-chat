@@ -18,6 +18,7 @@ class MobilePushConfigTests(unittest.TestCase):
     def setUp(self):
         self.subject=source_namespace()
 
+    # 푸시 섹션 부재와 빈 객체, 명시적 비활성 값이 각각 기존 비활성 동작을 유지하는지 확인한다.
     def test_missing_and_empty_config_preserve_disabled_default(self):
         # 준비 / 실행 / 검증
         self.assertIsNone(self.subject['mobile_push']({}))
@@ -37,6 +38,7 @@ class MobilePushConfigTests(unittest.TestCase):
                     self.subject['mobile_push']({'mobile_push':{'enabled':value}})
                 self.assertNotIn(MARKER,str(error.exception))
 
+    # 허용하지 않는 모양, 앱 환경, 프로젝트 ID 또는 비밀 필드는 받아들이지 않고 오류에 원문을 남기지 않는지 확인한다.
     def test_invalid_shape_environment_project_and_unknown_secret_field_are_rejected(self):
         # 준비
         invalid=[None,False,0,'',[],{'enabled':True},
@@ -45,12 +47,14 @@ class MobilePushConfigTests(unittest.TestCase):
                        for value in (None,False,0,'Development','staging',MARKER+'\nINJECT=1'))
         invalid.extend({'enabled':True,'app_environment':'development','project_id':value}
                        for value in (None,False,0,'',PROJECT.upper().replace('4000','A000'),'not-a-uuid',MARKER))
+        # 입력 조건을 각각 분리해 어느 잘못된 값에서도 공개 오류 형식과 비공개 값의 보호를 확인한다.
         for index,value in enumerate(invalid):
             with self.subTest(index=index):
                 with self.assertRaises(self.subject['DeployError']) as error:
                     self.subject['mobile_push']({'mobile_push':value})
                 self.assertNotIn(MARKER,str(error.exception))
 
+    # CHAT의 실행 환경에 공개 설정 세 행만 더해지고 자격 파일, 마이그레이션과 LL의 출력은 유지되는지 확인한다.
     def test_materialize_only_adds_public_runtime_values_preserves_credentials_and_migration(self):
         # 준비: 공개 root CA와 Unix ownership만 합성 대역으로 대체한다.
         subject=self.subject
@@ -86,6 +90,7 @@ class MobilePushConfigTests(unittest.TestCase):
                 for file in old.iterdir():
                     if file.name!='runtime.env': self.assertEqual(file.read_bytes(),(new/file.name).read_bytes())
 
+    # 명시적 비활성 값이 소문자 false 한 행으로 저장되고 생략한 환경값이 만들어지지 않는지 확인한다.
     def test_explicit_disabled_is_serialized_as_lowercase_false(self):
         # 준비
         subject=self.subject
@@ -98,6 +103,7 @@ class MobilePushConfigTests(unittest.TestCase):
             self.assertIn('Chat__Push__Enabled=false\n',(result/'runtime.env').read_text())
             self.assertNotIn('Chat__Push__AppEnvironment=',(result/'runtime.env').read_text())
 
+    # 선택 origin을 추가하지 않으면 기존 네이티브 origin, 푸시와 설정 사본의 다른 값이 유지되는지 확인한다.
     def test_ship_preserves_optional_mobile_push_and_existing_native_origin(self):
         # 준비
         value={'service':'chat','browser_origin':'https://web.fixture.invalid',
@@ -109,6 +115,7 @@ class MobilePushConfigTests(unittest.TestCase):
         self.assertEqual(ship.apply_native_origin(value,''),before)
         self.assertEqual(value,before)
 
+    # CI가 기존 검사를 탐색하고 마이그레이션과 준비 조건이 푸시 워커 구성에 앞서는 계약을 코드에서 확인한다.
     def test_ci_discovers_tests_and_migration_returns_before_optional_worker_composition(self):
         # 준비 / 실행
         workflow=(HERE.parents[1]/'.github/workflows/deploy.yaml').read_text(encoding='utf-8')

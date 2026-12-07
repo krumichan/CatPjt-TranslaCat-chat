@@ -10,6 +10,10 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.OpenRooms;
 
 public sealed partial class EfOpenRoomStore : IOpenProfileImageStore
 {
+    /// <summary>
+    /// 활성 공개방 회원의 프로필 이미지를 검증해 업로드하고 참조를 저장한다.
+    /// 호출 취소와 저장 오류를 전달한다. 새 파일의 보상과 이전 파일 정리는 커밋 확인 상태에 맞춰 처리한다.
+    /// </summary>
     public async Task<OpenProfile> UploadImageAsync(long userId, long roomId, ChatProfileImageUpload upload,
         DateTime now, CancellationToken token)
     {
@@ -97,6 +101,7 @@ public sealed partial class EfOpenRoomStore : IOpenProfileImageStore
         return result;
     }
 
+    // 별도 10초 제한으로 해당 사용자에게 도래한 이미지 정리를 시도한다. 실패는 유형만 기록하고 다음 처리로 남긴다.
     private async Task ProcessImageJournalAsync(long userId)
     {
         try

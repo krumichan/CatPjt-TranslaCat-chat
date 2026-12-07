@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class OpenChatMemberProfileConfiguration : IEntityTypeConfiguration<OpenChatMemberProfileEntity>
 {
+    /// <summary>공개방 멤버와 프로필의 일대일 대응 및 회원 코드 유일성을 저장 모델에 등록한다.</summary>
     public void Configure(EntityTypeBuilder<OpenChatMemberProfileEntity> builder)
     {
         builder.ToTable("open_chat_member_profile");

@@ -11,6 +11,7 @@ public sealed class ChatLegacyLanguageHttpTests
     [InlineData("{\"originalLanguageCode\":\"12345678901\",\"translationLanguageCode\":\"ja\",\"showOriginal\":true}")]
     [InlineData("{\"originalLanguageCode\":\"en\",\"translationLanguageCode\":\"ja\",\"showOriginal\":1.0}")]
     [InlineData("null")]
+    // 기존 DTO의 빈 값, 원시 길이와 바인딩 오류가 같은 HTTP 500으로 반환되는지 확인한다.
     public async Task Legacy_DTO_keeps_NotBlank_raw_length_and_binding_errors_as_500(string body)
     {
         // 준비
@@ -26,6 +27,7 @@ public sealed class ChatLegacyLanguageHttpTests
     [Theory]
     [InlineData("{\"originalLanguageCode\":\"en\",\"translationLanguageCode\":\"ja\"}")]
     [InlineData("{\"originalLanguageCode\":\"en\",\"translationLanguageCode\":\"ja\",\"showOriginal\":null,\"showTranslation\":null}")]
+    // 생략하거나 null인 플래그가 false로 바인딩되고 최소 한 가지 표시 조건의 업무 오류를 반환하는지 확인한다.
     public async Task Missing_or_null_primitive_flags_default_to_false_and_keep_business_validation(string body)
     {
         // 준비
@@ -42,6 +44,7 @@ public sealed class ChatLegacyLanguageHttpTests
     }
 
     [Fact]
+    // 개인 설정의 표시값이 false여도 방 설정을 지운 응답에는 기본 멤버 표시값이 적용되고 다시 읽은 결과와 일치하는지 확인한다.
     public async Task Legacy_reset_returns_raw_member_true_flags_even_when_personal_defaults_are_false()
     {
         // 준비
@@ -72,6 +75,7 @@ public sealed class ChatLegacyLanguageHttpTests
     }
 
     [Fact]
+    // 방 조회 실패를 기존 멤버 접근 오류 코드로 반환하는지 확인한다.
     public async Task Legacy_membership_error_keeps_member_specific_error_code()
     {
         // 준비

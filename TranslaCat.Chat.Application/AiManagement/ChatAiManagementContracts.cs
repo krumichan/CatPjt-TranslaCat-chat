@@ -30,6 +30,10 @@ public interface IChatAiManagementStore
 
 public static class ChatAiProfilePolicy
 {
+    /// <summary>
+    /// 기존 공백·UTF-16 길이 규칙으로 입력 프로필을 검증하고 정규화한다.
+    /// 선택 소개는 빈 값이면 null로 두고 언어 코드는 소문자로 반환한다. 잘못된 필수 값에는 필드의 오류 코드를 제공한다.
+    /// </summary>
     public static ChatAiProfile Normalize(ChatAiProfileInput input)
     {
         // Java isBlank/trim과 UTF-16 길이를 유지하며 persona를 공개 안전 프로필에 노출하지 않는다.
@@ -40,6 +44,7 @@ public static class ChatAiProfilePolicy
             throw Error("AI 자기소개는 200자 이하여야 합니다.", "BIO_TOO_LONG");
         }
 
+        // 공백 제거와 길이 확인이 끝난 원문 언어만 정규화하고 같은 규칙으로 필수 페르소나를 확인한다.
         var language = Required(input.OriginalLanguageCode, 10,
             "AI 원문 언어는 필수입니다.", "AI 원문 언어 코드는 10자 이하여야 합니다.", "LANGUAGE").ToLowerInvariant();
         var persona = Required(input.PersonaPrompt, 4000,
@@ -47,6 +52,7 @@ public static class ChatAiProfilePolicy
         return new(nickname, bio, language, persona);
     }
 
+    // 입력을 먼저 빈 값으로 판단하고 나서 정리한다. 이후 UTF-16 길이 초과는 누락과 별도 코드로 처리한다.
     private static string Required(string? value, int maximum, string requiredMessage, string tooLongMessage, string code)
     {
         if (ChatMessageText.IsBlank(value))
@@ -63,6 +69,7 @@ public static class ChatAiProfilePolicy
         return result;
     }
 
+    /// <summary>업무 메시지에 CHAT AI 오류 접두사를 붙여 호출자가 매핑할 예외를 만든다.</summary>
     public static ChatAiManagementException Error(string message, string code)
     {
         return new(message, "CHAT_AI_" + code);

@@ -18,6 +18,7 @@ public sealed class OpenInvitationSenderGateEntity
 
 internal sealed class OpenInvitationSenderGateConfiguration : IEntityTypeConfiguration<OpenInvitationSenderGateEntity>
 {
+    /// <summary>초대 발신자마다 하나의 조율 행을 사용하고 기존 UTC 시간 정밀도를 적용한다.</summary>
     public void Configure(EntityTypeBuilder<OpenInvitationSenderGateEntity> builder)
     {
         builder.ToTable("chat_open_invitation_sender_gate");

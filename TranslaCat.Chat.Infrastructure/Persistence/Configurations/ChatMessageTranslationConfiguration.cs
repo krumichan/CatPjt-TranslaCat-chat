@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatMessageTranslationConfiguration : IEntityTypeConfiguration<ChatMessageTranslationEntity>
 {
+    /// <summary>메시지·언어별 유일성과 재시도·리스 시간에 맞는 번역 작업 조회 규칙을 EF 모델에 반영한다.</summary>
     public void Configure(EntityTypeBuilder<ChatMessageTranslationEntity> builder)
     {
         builder.ToTable("chat_message_translation");

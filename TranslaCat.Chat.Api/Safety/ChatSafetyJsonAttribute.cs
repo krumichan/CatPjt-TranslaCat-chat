@@ -7,6 +7,7 @@ namespace TranslaCat.Chat.Api.Safety;
 public sealed class ChatSafetyJsonAttribute : Attribute, IAsyncResourceFilter, IOrderedFilter
 {
     public int Order => -4000;
+    /// <summary>GET 외 요청은 제한된 JSON 객체와 필드 유일성을 검사하고 동일 본문을 후속 바인딩에 넘긴다. 잘못된 본문에는 400을 반환한다.</summary>
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
         var request = context.HttpContext.Request;
@@ -37,6 +38,8 @@ public sealed class ChatSafetyJsonAttribute : Attribute, IAsyncResourceFilter, I
             });
             return;
         }
+
+        // 검증이 끝나고 원래 본문 위치로 복구됐을 때만 후속 필터와 바인딩을 호출한다.
         await next();
     }
     private static bool Unique(JsonElement value)

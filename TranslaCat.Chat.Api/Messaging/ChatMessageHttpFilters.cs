@@ -23,6 +23,7 @@ public sealed class ChatMessageHttpBoundaryAttribute : ActionFilterAttribute, IE
         }
     }
 
+    /// <summary>메시지 예외를 업무 오류·서비스 준비 실패·일반 오류 응답으로 변환한다. 호출자가 취소한 요청은 기존 처리로 넘긴다.</summary>
     public void OnException(ExceptionContext context)
     {
         if (context.Exception is OperationCanceledException && context.HttpContext.RequestAborted.IsCancellationRequested)
@@ -30,6 +31,7 @@ public sealed class ChatMessageHttpBoundaryAttribute : ActionFilterAttribute, IE
             return;
         }
 
+        // 활성 요청만 공개 응답으로 변환한다. 분류가 알려지지 않은 예외는 일반 코드로 통일한다.
         var (status, code, message) = context.Exception switch
         {
             ChatMessageException business => (400, business.ErrorCode, business.Message),

@@ -5,6 +5,7 @@ namespace TranslaCat.Chat.UnitTests.OpenRooms;
 public sealed class OpenRoomPolicyTests
 {
     [Fact]
+    // 소유자 프로필을 포함한 필수 문자열을 다듬고 인원값 생략과 빈 이미지가 기존 기본값을 유지하는지 확인한다.
     public void Create_normalizes_required_text_and_keeps_default_capacity()
     {
         // 준비
@@ -36,6 +37,7 @@ public sealed class OpenRoomPolicyTests
     }
 
     [Fact]
+    // 줄바꿈 없는 공백을 기존 Java 규칙이 유효한 닉네임으로 유지하는지 확인한다.
     public void Nonbreaking_space_is_not_redefined_as_Java_blank()
     {
         // 준비
@@ -49,6 +51,7 @@ public sealed class OpenRoomPolicyTests
     }
 
     [Fact]
+    // UTF-16 두 단위를 사용하는 이모지로 경계 길이와 한 단위 초과를 구분한다.
     public void Nickname_length_uses_UTF16_units()
     {
         // 준비
@@ -67,6 +70,7 @@ public sealed class OpenRoomPolicyTests
     [InlineData("open-chat-profiles/12/a.png", 12, true)]
     [InlineData("open-chat-profiles/123/a.png", 12, false)]
     [InlineData("user-profiles/12/a.png", 12, false)]
+    // 이미지 키에 잘못된 회원 번호나 다른 최상위 경로가 들어가면 거절하는지 확인한다.
     public void Object_key_is_bound_to_the_exact_member_path(string key, long member, bool accepted)
     {
         // 준비 / 실행
@@ -87,6 +91,7 @@ public sealed class OpenRoomPolicyTests
     }
 
     [Fact]
+    // 기존 코드 접두사, 난수에 전달하는 문자 집합 크기와 다섯 문자 선택을 검증한다.
     public void Member_code_uses_the_original_alphabet_and_five_random_characters()
     {
         // 준비

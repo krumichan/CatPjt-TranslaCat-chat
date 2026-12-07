@@ -24,6 +24,7 @@ namespace TranslaCat.Chat.IntegrationTests;
 public sealed partial class SafetyPersistenceTests
 {
     [Fact]
+    // 같은 컨텍스트를 재사용해도 첫 트랜잭션의 계정 잠금이 두 번째 트랜잭션에 유효하지 않은지 확인한다.
     public async Task Account_gate_proof_does_not_leak_into_next_transaction_on_reused_context()
     {
         // 준비: pooling이 재사용하는 같은 context의 사용자 필드를 첫 transaction에 채운다.
@@ -70,6 +71,7 @@ public sealed partial class SafetyPersistenceTests
     [InlineData("moderation-admin")]
     [InlineData("moderation-ban")]
     [InlineData("report")]
+    // 다른 업무 쓰기에서도 같은 계정 잠금으로 탈퇴와 직렬화되고 탈퇴 후 늦은 쓰기가 되살아나지 않는지 확인한다.
     public async Task Actual_mutation_and_cleanup_share_account_fence_and_reject_late_reinsertion(string scenario)
     {
         // 준비: production DI factory와 실제 store를 사용하고 계정/전달 외부 port만 합성으로 연결한다.
@@ -103,6 +105,7 @@ public sealed partial class SafetyPersistenceTests
         Task<ChatAccountDeletionResult> deletion = cleanup.DeleteAsync(deleted, operation, default);
         await Task.Delay(100);
         Assert.False(deletion.IsCompleted);
+        // 두 요청이 아직 완료되지 않았음을 확인한 뒤 잠금을 풀고, 두 허용 순서의 결과만 기대한다.
         await gate.CommitAsync();
         var racedFailure = await Record.ExceptionAsync(async () => await oldWrite.WaitAsync(TimeSpan.FromSeconds(15)));
         // 허용하는 두 직렬 결과는 이전 쓰기 commit→정리, 또는 정리 commit→쓰기의 명시적 거절뿐이다.
@@ -127,6 +130,7 @@ public sealed partial class SafetyPersistenceTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    // 안전 정책의 활성 여부에 관계없이 기존 저장소를 구성하고 선택 서비스만 조건부 등록하는지 확인한다.
     public void Production_factories_resolve_with_safety_disabled_and_enabled(bool enabled)
     {
         // 준비 / 실행: default false와 명시 true 모두 동일 production 등록을 거친다.
@@ -148,6 +152,7 @@ public sealed partial class SafetyPersistenceTests
         Assert.Equal(enabled, services.GetService<IChatAccountDeletionStore>() is not null);
     }
 
+    // 실제 CHAT 런타임과 격리 DB를 등록하고 외부 계정·저장·전달과 시계만 테스트용으로 연결한다.
     private ServiceProvider FenceServices(bool enabled)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -180,6 +185,7 @@ public sealed partial class SafetyPersistenceTests
         return services.BuildServiceProvider();
     }
 
+    // 시나리오에 해당하는 실제 업무 진입점을 호출하는 콜백을 반환한다. 실행 시점은 테스트가 제어한다.
     private static Func<Task> Mutation(IServiceProvider services, Seed seed, long actor, string scenario)
     {
         long target = seed.UserId + 2;

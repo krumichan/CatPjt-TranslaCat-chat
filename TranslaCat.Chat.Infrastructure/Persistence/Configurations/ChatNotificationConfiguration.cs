@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatNotificationConfiguration : IEntityTypeConfiguration<ChatNotificationEntity>
 {
+    /// <summary>사용자별 알림의 읽음·시간 조회 인덱스와 동일 원천 이벤트의 중복 방지 규칙을 유지한다.</summary>
     public void Configure(EntityTypeBuilder<ChatNotificationEntity> builder)
     {
         builder.ToTable("chat_notification");

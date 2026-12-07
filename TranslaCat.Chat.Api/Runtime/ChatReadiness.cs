@@ -28,12 +28,15 @@ public static class ChatReadiness
         return app;
     }
 
+    // 공통 기한 내에 DB와 Redis의 준비를 읽고, 나머지 서비스는 DI 구성 여부만 집계해 200 또는 503을 반환한다.
     private static async Task<IResult> CheckAsync(HttpContext context)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         deadline.CancelAfter(TimeSpan.FromSeconds(3));
         var services = context.RequestServices;
         var databaseReady = false;
+
+        // DB 연결과 스키마를 먼저 확인하고 남은 공통 기한으로 Redis 응답을 검사한다.
         var redisReady = false;
 
         try
@@ -103,6 +106,7 @@ public static class ChatReadiness
             && membershipDirectoryConfigured && memberProfilesConfigured && notificationProfilesConfigured
             && openStorageConfigured && aiStorageConfigured && imageUploadsConfigured;
 
+        // 의존성 점검과 선택 기능의 구성 상태를 모은 뒤 요청 취소를 최종 확인하고 응답한다.
         context.RequestAborted.ThrowIfCancellationRequested();
         return Results.Json(new
         {

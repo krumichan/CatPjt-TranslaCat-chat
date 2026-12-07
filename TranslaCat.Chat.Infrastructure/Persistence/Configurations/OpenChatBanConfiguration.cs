@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class OpenChatBanConfiguration : IEntityTypeConfiguration<OpenChatBanEntity>
 {
+    /// <summary>공개방 차단·해제 행, 원래 멤버 코드와 관련 멤버·방 참조를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<OpenChatBanEntity> builder)
     {
         builder.ToTable("open_chat_ban");

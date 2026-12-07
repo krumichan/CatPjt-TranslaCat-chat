@@ -7,6 +7,7 @@ namespace TranslaCat.Chat.Api.Runtime;
 // 배포 전용 진입점. API/AI/Redis 작업자를 시작하지 않고 명시적인 DDL 자격만 받는다.
 public static class ChatMigrationCommand
 {
+    /// <summary>승인 플래그와 전용 연결 파일을 확인해 CHAT DB 스키마를 적용한다. 남은 마이그레이션이 없으면 0, 그렇지 않으면 1을 반환한다.</summary>
     public static async Task<int> RunAsync()
     {
         try
@@ -17,6 +18,8 @@ public static class ChatMigrationCommand
                 Environment.GetEnvironmentVariable("CHAT_MIGRATION_CONNECTION_FILE"),
                 "CHAT_MIGRATION_CONNECTION")
                 ?? throw new InvalidOperationException("Migration connection is missing.");
+
+            // 자격 설정을 읽은 뒤 대상 DB를 검증해 마이그레이션 전용 컨텍스트를 만든다.
             var options = new DbContextOptionsBuilder<ChatDbContext>()
                 .UseMySQL(ChatDatabaseTarget.Validate(connection)).Options;
             await using var database = new ChatDbContext(options);

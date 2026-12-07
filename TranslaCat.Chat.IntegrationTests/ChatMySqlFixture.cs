@@ -20,6 +20,10 @@ public sealed class ChatMySqlFixture : IAsyncLifetime
     public IDbContextFactory<ChatDbContext> Contexts { get; private set; } = null!;
     public static DateTime Epoch { get; } = new(2026, 9, 26, 12, 0, 0, DateTimeKind.Unspecified);
 
+    /// <summary>
+    /// 작업 소유권과 loopback 포트가 확인된 MySQL에 테스트 전용 카탈로그를 준비한다.
+    /// 실행 ID를 매니페스트에 남긴 뒤 해당 카탈로그에 마이그레이션을 적용한다.
+    /// </summary>
     public async Task InitializeAsync()
     {
         // Docker label은 실행 wrapper가 검증한다. fixture도 실행 소유권·loopback·포트를 다시 제한한다.
@@ -58,6 +62,7 @@ public sealed class ChatMySqlFixture : IAsyncLifetime
             await create.ExecuteNonQueryAsync();
         }
 
+        // 카탈로그가 확보된 후에만 테스트 연결을 해당 이름으로 좁혀 EF의 마이그레이션을 실행한다.
         connection.Database = Catalog;
         ConnectionString = ChatDatabaseTarget.Validate(connection.ConnectionString, allowIsolatedTestCatalog: true);
         Contexts = new PooledDbContextFactory<ChatDbContext>(new DbContextOptionsBuilder<ChatDbContext>()
@@ -72,6 +77,7 @@ public sealed class ChatMySqlFixture : IAsyncLifetime
         return Task.CompletedTask;
     }
 
+    /// <summary>테스트 방과 회원 한 명, 순서가 정해진 읽음 대상 메시지 두 건의 ID를 반환한다.</summary>
     public async Task<SeededReadRoom> SeedReadRoomAsync(string roomType = "GROUP", long userId = 401)
     {
         await using var context = await Contexts.CreateDbContextAsync();
@@ -79,6 +85,7 @@ public sealed class ChatMySqlFixture : IAsyncLifetime
         context.ChatRooms.Add(room);
         await context.SaveChangesAsync();
 
+        // 방의 생성 ID가 있어야 회원과 읽음 메시지를 동일한 테스트 방에 연결할 수 있다.
         var member = new ChatRoomMemberEntity
         {
             ChatRoomId = room.Id,
@@ -96,6 +103,7 @@ public sealed class ChatMySqlFixture : IAsyncLifetime
         return new(room.Id, member.Id, userId, first.Id, second.Id);
     }
 
+    /// <summary>지정한 방, 발신자와 시각을 갖는 합성 메시지 엔터티를 만든다. 저장은 호출자가 한다.</summary>
     public static ChatMessageEntity Message(long roomId, long? sender, DateTime at)
     {
         return new()

@@ -73,6 +73,7 @@ public sealed class ChatTranslationOptions
     public bool IsConfigured => Enabled && AiBaseUri is { IsAbsoluteUri: true }
         && AiBaseUri.Scheme is "http" or "https" && !string.IsNullOrWhiteSpace(ApiKey);
 
+    /// <summary>번역의 시도 횟수, 연결·시도·대기 시간, 리스와 작업 조회 옵션을 서비스가 사용하기 전에 확인한다.</summary>
     public void Validate()
     {
         // 재시도 전체 상한보다 lease가 길어야 정상 실행 중 다른 worker가 다시 claim하지 않는다.

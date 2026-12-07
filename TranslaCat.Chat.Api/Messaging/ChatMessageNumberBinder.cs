@@ -7,6 +7,7 @@ namespace TranslaCat.Chat.Api.Messaging;
 
 public sealed class ChatMessageNumberBinder : IModelBinder
 {
+    /// <summary>누락된 값과 빈 nullable 값을 구분하고 기존 Java 정수 형식의 입력을 목적지 타입 범위로 검사한다.</summary>
     public Task BindModelAsync(ModelBindingContext context)
     {
         var supplied = context.ValueProvider.GetValue(context.ModelName);
@@ -37,6 +38,7 @@ public sealed class ChatMessageNumberBinder : IModelBinder
         return Task.CompletedTask;
     }
 
+    // Java와 같은 공백 및 BMP 숫자를 정리한 뒤 10진 또는 명시 16진 값을 Int64 범위로 읽는다.
     private static bool TryParse(string value, out long number)
     {
         number = 0;
@@ -67,6 +69,7 @@ public sealed class ChatMessageNumberBinder : IModelBinder
             }
         }
 
+        // 공백과 문자를 정규화한 뒤 부호·접두사를 해석해야 전달값의 기수와 범위가 일관된다.
         var input = normalized.ToString();
         var negative = input.StartsWith('-');
         var unsigned = input.StartsWith('-') || input.StartsWith('+') ? input[1..] : input;

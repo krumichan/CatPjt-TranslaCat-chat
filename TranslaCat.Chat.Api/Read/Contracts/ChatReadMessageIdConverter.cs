@@ -6,6 +6,10 @@ namespace TranslaCat.Chat.Api.Read.Contracts;
 
 public sealed class ChatReadMessageIdConverter : JsonConverter<long?>
 {
+    /// <summary>
+    /// 기존 읽음 API와 같은 방식으로 JSON null, 정수 문자열과 숫자 토큰을 nullable long으로 역직렬화한다.
+    /// 허용하지 않는 형식과 범위는 JsonException으로 보고한다. 양수 여부는 후속 요청 검증에서 판정한다.
+    /// </summary>
     public override long? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         // 원본 Jackson Long의 문자열 coercion을 보존한다. 양수 검증은 역직렬화 뒤 DTO에서 한다.
@@ -31,6 +35,7 @@ public sealed class ChatReadMessageIdConverter : JsonConverter<long?>
             throw new JsonException("정수 ID 문자열의 형식 또는 범위가 올바르지 않습니다.");
         }
 
+        // 문자열 변환 규칙을 먼저 적용해 문자열 소수와 숫자 소수의 기존 처리 차이를 보존한다.
         if (reader.TokenType != JsonTokenType.Number)
         {
             throw new JsonException("메시지 ID는 Long으로 변환할 수 있어야 합니다.");
@@ -53,7 +58,9 @@ public sealed class ChatReadMessageIdConverter : JsonConverter<long?>
         // Jackson 기본 float coercion은 double 후 0 방향 절삭이다. Java cast의 경계 포화도 구분한다.
         var floating = number.GetDouble();
         const double upperBoundary = 9223372036854775808d;
-        if (!double.IsFinite(floating) || floating < long.MinValue || floating > upperBoundary)
+        if (!double.IsFinite(floating)
+            || floating < long.MinValue
+            || floating > upperBoundary)
         {
             throw new JsonException("메시지 ID가 Long 범위를 벗어났습니다.");
         }
@@ -61,6 +68,9 @@ public sealed class ChatReadMessageIdConverter : JsonConverter<long?>
         return floating == upperBoundary ? long.MaxValue : (long)floating;
     }
 
+    /// <summary>
+    /// 메시지 ID를 원본 정수 JSON 값으로 기록하고 누락된 값은 JSON null로 쓴다.
+    /// </summary>
     public override void Write(Utf8JsonWriter writer, long? value, JsonSerializerOptions options)
     {
         if (value is long messageId)
@@ -73,6 +83,7 @@ public sealed class ChatReadMessageIdConverter : JsonConverter<long?>
         }
     }
 
+    // Java의 trim과 같은 문자 범위를 양끝에서 제거한다. 내부 문자와 의미 있는 유니코드 공백은 유지한다.
     private static string TrimJavaWhitespace(string value)
     {
         var first = 0;
@@ -91,6 +102,7 @@ public sealed class ChatReadMessageIdConverter : JsonConverter<long?>
         return value[first..last];
     }
 
+    // Java의 자릿수 인식을 맞추기 위해 BMP의 십진 자릿수를 ASCII 자릿수로 치환한다.
     private static string NormalizeJavaDecimalDigits(string value)
     {
         // JDK Long.parseLong은 BMP의 decimal digit도 허용한다. 부호나 다른 숫자 문자는 바꾸지 않는다.

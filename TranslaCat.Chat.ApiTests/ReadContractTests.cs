@@ -7,6 +7,9 @@ namespace TranslaCat.Chat.ApiTests;
 
 public sealed class ReadContractTests
 {
+    /// <summary>
+    /// 정수 초와 표현 가능한 tick의 소수점 정밀도가 Java와 같은 0·3·6·9자리 UTC 형식으로 기록되는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(0L, "2026-09-26T12:34:56Z")]
     [InlineData(1230000L, "2026-09-26T12:34:56.123Z")]
@@ -26,6 +29,9 @@ public sealed class ReadContractTests
         Assert.Equal(expected, formatted);
     }
 
+    /// <summary>
+    /// 원본 시간대의 벽시계 시각을 UTC로 변환하면서 날짜 경계 이전으로 이동하는 경우를 검증한다.
+    /// </summary>
     [Fact]
     public void Source_local_time_is_converted_using_explicit_zone_instead_of_appending_Z()
     {
@@ -40,6 +46,9 @@ public sealed class ReadContractTests
         Assert.Equal("2026-09-25T16:02:03Z", formatted);
     }
 
+    /// <summary>
+    /// 이미 시간 종류가 부여된 입력을 저장 시간대의 벽시계 값으로 다시 해석하지 않도록 예외가 발생하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(DateTimeKind.Utc)]
     [InlineData(DateTimeKind.Local)]
@@ -53,6 +62,9 @@ public sealed class ReadContractTests
         Assert.Throws<ArgumentException>(() => formatter.Format(value));
     }
 
+    /// <summary>
+    /// 현지에 존재하지 않는 벽시계 시각을 설정된 30분의 오프셋 차이만큼 앞으로 옮기는지 검증한다.
+    /// </summary>
     [Fact]
     public void Dst_gap_moves_forward_by_actual_offset_change()
     {
@@ -69,6 +81,9 @@ public sealed class ReadContractTests
         Assert.Equal("2026-03-15T02:10:00Z", formatted);
     }
 
+    /// <summary>
+    /// 현지에 두 번 나타나는 시각에서는 UTC에서 먼저 발생한 쪽의 오프셋을 선택하는지 검증한다.
+    /// </summary>
     [Fact]
     public void Dst_overlap_uses_earlier_instant_offset()
     {
@@ -85,6 +100,9 @@ public sealed class ReadContractTests
         Assert.Equal("2026-10-15T01:15:00Z", formatted);
     }
 
+    /// <summary>
+    /// null 필드를 생략하는 옵션을 사용해도 읽음 시각을 null로 보내고 큰 ID를 정확한 정수로 전송하는지 검증한다.
+    /// </summary>
     [Fact]
     public void Response_preserves_explicit_null_fields_and_large_numeric_ids()
     {
@@ -107,6 +125,9 @@ public sealed class ReadContractTests
         Assert.Equal(long.MaxValue, json.GetProperty("unreadCount").GetInt64());
     }
 
+    /// <summary>
+    /// 개인 읽음 이벤트의 평면 필드와 명시적 null을 검증한다. 관측한 프런트엔드 파서의 합성 판정으로 해당 null 형태의 호환 여부를 함께 확인한다.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -130,6 +151,9 @@ public sealed class ReadContractTests
         Assert.DoesNotContain("synthetic@example.invalid", json.GetRawText());
     }
 
+    /// <summary>
+    /// 채팅방의 종류에 따라 독자 식별자를 선택하며 전진 전후의 커서와 읽음·발생 시각을 각각 유지하는지 검증한다.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -145,7 +169,9 @@ public sealed class ReadContractTests
         var json = JsonSerializer.SerializeToElement(mapper.ToMemberEvent(intent, new DateTime(2026, 9, 26, 12, 0, 0)));
 
         // 검증
-        ReadHttpPipelineTests.AssertFields(json, "eventType", "chatRoomId", "readerUserId", "readerOpenChatMemberId", "previousLastReadMessageId", "lastReadMessageId", "readAt", "occurredAt");
+        ReadHttpPipelineTests.AssertFields(
+            json, "eventType", "chatRoomId", "readerUserId", "readerOpenChatMemberId",
+            "previousLastReadMessageId", "lastReadMessageId", "readAt", "occurredAt");
         Assert.Equal("chat.member.read.updated", json.GetProperty("eventType").GetString());
         Assert.Equal(openRoom ? JsonValueKind.Null : JsonValueKind.Number, json.GetProperty("readerUserId").ValueKind);
         Assert.Equal(openRoom ? JsonValueKind.Number : JsonValueKind.Null, json.GetProperty("readerOpenChatMemberId").ValueKind);
@@ -155,6 +181,9 @@ public sealed class ReadContractTests
         Assert.Equal("2026-09-26T12:00:00Z", json.GetProperty("occurredAt").GetString());
     }
 
+    /// <summary>
+    /// null을 기본적으로 숨기는 직렬화에서도 방 이벤트의 nullable 필드들이 명시적 null로 남는지 검증한다.
+    /// </summary>
     [Fact]
     public void Nullable_member_payload_fields_remain_present_under_ignore_null_settings()
     {
@@ -173,6 +202,7 @@ public sealed class ReadContractTests
         }
     }
 
+    // 테스트용 객체의 JSON 종류를 확인한다. 관측한 FE 파서가 요구하는 숫자·문자열 필드만 대조한다.
     private static bool MatchesObservedSelfParserShape(JsonElement json)
     {
         return json.GetProperty("eventType").GetString() == "chat.read.updated"
@@ -184,6 +214,7 @@ public sealed class ReadContractTests
                 && json.GetProperty("occurredAt").ValueKind == JsonValueKind.String;
     }
 
+    // 시스템 시간대 데이터에 의존하지 않는 30분 DST 규칙을 만들어 gap과 overlap에 동일하게 사용한다.
     private static TimeZoneInfo CreateSyntheticDstZone()
     {
         var changeTime = new DateTime(1, 1, 1, 2, 0, 0);

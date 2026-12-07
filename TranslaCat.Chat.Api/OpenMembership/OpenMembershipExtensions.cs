@@ -12,6 +12,7 @@ namespace TranslaCat.Chat.Api.OpenMembership;
 
 public static class OpenMembershipExtensions
 {
+    /// <summary>공개방 멤버십 업무와 실시간 알림을 등록한다. 호스트의 저장소가 제공돼야 실제 요청을 처리한다.</summary>
     public static IServiceCollection AddOpenMembershipHttp(this IServiceCollection services)
     {
         services.AddScoped<IOpenMembershipDelivery, OpenMembershipRealtimeDelivery>();

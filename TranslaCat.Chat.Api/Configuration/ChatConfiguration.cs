@@ -21,6 +21,10 @@ public static class ChatConfiguration
         "Chat:Translation:ApiKey"
     });
 
+    /// <summary>
+    /// 두 호스트 환경 값이 동시에 주어지면 같아야 한다. 생략하면 Production을 사용한다.
+    /// 정해진 Development 또는 Production과 다른 값은 호스트 생성 전에 거절한다.
+    /// </summary>
     public static void ValidateEnvironment(string? dotnetEnvironment, string? aspnetEnvironment)
     {
         // 환경명은 host 생성 전에 확정한다. Local/Prod 별칭과 대소문자 차이를 묵인하지 않는다.
@@ -30,6 +34,7 @@ public static class ChatConfiguration
             throw new InvalidOperationException("DOTNET_ENVIRONMENT and ASPNETCORE_ENVIRONMENT must match.");
         }
 
+        // 두 값이 일치하는지 확인한 뒤 우선순위를 적용하고 실제 운영 환경 이름을 검증한다.
         var name = dotnetEnvironment ?? aspnetEnvironment ?? Environments.Production;
         if (name != Environments.Development && name != Environments.Production)
         {
@@ -50,6 +55,7 @@ public static class ChatConfiguration
 
         // 기본 JSON/User Secrets/env/CLI provider 뒤에서 명시적 파일만 읽는다. 값+파일 충돌은 거절한다.
         var values = new Dictionary<string, string?>();
+        // 허용 이름을 확인한 뒤에만 지정 파일을 읽는다. 검사 중 일부 값을 먼저 적용하지 않는다.
         foreach (var key in SecretKeys)
         {
             var path = configuration[$"{key}_FILE"];
@@ -91,6 +97,7 @@ public static class ChatConfiguration
 
         // 서로 다른 호출 방향과 사용자 서명 키는 같은 비밀을 사용하지 않는다.
         // reply/translation은 동일한 CHAT→AI 권한의 두 기능이므로 서로 같은 값은 허용한다.
+        // 자격의 필수 조건이 확인된 뒤 서로 다른 권한 그룹 간에 동일한 값이 재사용되지 않는지 확인한다.
         var credentials = new[]
         {
             new[] { "Chat:Authentication:Base64SigningKey" },
@@ -124,6 +131,7 @@ public static class ChatConfiguration
         }
     }
 
+    // 앞뒤 공백을 제거한 값의 고정 길이 해시를 비교한다. 예외나 로그에 비교 대상 원문을 넣지 않는다.
     private static bool EqualSecret(string first, string second)
     {
         return CryptographicOperations.FixedTimeEquals(
@@ -131,6 +139,7 @@ public static class ChatConfiguration
                 SHA256.HashData(Encoding.UTF8.GetBytes(second.Trim())));
     }
 
+    // 서명 키에만 Base64 정규화를 적용해 같은 바이트를 가진 다른 표기도 동일한 자격으로 비교한다.
     private static string NormalizeSigningKey(string key, string value)
     {
         if (!key.EndsWith(":Base64SigningKey", StringComparison.Ordinal))
@@ -149,6 +158,7 @@ public static class ChatConfiguration
         }
     }
 
+    // 사용자 서명 값이 디코딩 가능한 Base64이며 최소 서명 키 길이를 갖는지 확인한다.
     private static bool HasUserSigningKey(string? value)
     {
         try

@@ -19,6 +19,7 @@ PUBLIC={'enabled':True,'app_environment':'development','project_id':PROJECT}
 
 
 class ShipMobilePushTests(unittest.TestCase):
+    # 공개 입력을 생략한 CHAT과 모든 LL 경우에는 같은 설정 객체를 반환하는지 확인한다.
     def test_unset_and_ll_inputs_return_original_object_and_preserve_every_existing_value(self):
         # 준비 / 실행 / 검증
         original=fixture_config('chat'); original['native_origin']='https://native.fixture.invalid'
@@ -29,6 +30,7 @@ class ShipMobilePushTests(unittest.TestCase):
             ll=fixture_config('ll'); ll['mobile_push']='legacy-value'
             self.assertIs(ship.apply_mobile_push(ll,*inputs),ll)
 
+    # 공개 설정으로 푸시 섹션만 사본에 만들고 입력 객체와 웹·네이티브 origin은 유지하는지 확인한다.
     def test_public_settings_add_only_mobile_push_without_mutating_config_or_origin(self):
         # 준비
         original=fixture_config('chat');original['native_origin']='https://native.fixture.invalid'
@@ -60,6 +62,7 @@ class ShipMobilePushTests(unittest.TestCase):
             with self.subTest(mask=mask),self.assertRaises(RuntimeError):
                 ship.apply_mobile_push(fixture_config('chat'),*inputs)
 
+    # 잘못된 공개 입력과 기존 설정이 서로를 가리지 않으며 오류에 합성 비공개 문자열이 노출되지 않는지 확인한다.
     def test_invalid_inputs_and_existing_values_fail_without_private_value_reflection(self):
         # 준비
         invalid=[(value,'development',PROJECT) for value in (None,False,0,'True','1',' '+PRIVATE)]
@@ -69,6 +72,8 @@ class ShipMobilePushTests(unittest.TestCase):
             with self.subTest(index=index),self.assertRaises(RuntimeError) as error:
                 ship.apply_mobile_push(fixture_config('chat'),*inputs)
             self.assertNotIn(PRIVATE,str(error.exception))
+
+        # 공개 입력이 올바른 경우에도 현재 설정이 유효하지 않다면 덮어쓰지 않아야 한다.
         for existing in (None,[],{'enabled':'true'},{'enabled':True}, {'enabled':False,'expo_access_token':PRIVATE}):
             with self.subTest(existing_type=type(existing).__name__):
                 value=fixture_config('chat');value['mobile_push']=existing
@@ -83,6 +88,7 @@ class ShipMobilePushTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'^CHAT_MOBILE_PUSH_CONFIG_CONFLICT$'):
                 ship.apply_mobile_push(value,'false','development',PROJECT)
 
+    # 기존과 새 설정을 실제 직렬화해 공개 값 세 줄 이외의 파일과 마이그레이션 출력이 바이트 단위로 일치하는지 확인한다.
     def test_materialized_config_exports_exact_public_env_and_preserves_credentials_migration_and_no_flag_bytes(self):
         # 준비: 실제 ship overlay와 기존 serializer 함수 본문을 함께 사용한다.
         subject=source_namespace()
@@ -113,6 +119,7 @@ class ShipMobilePushTests(unittest.TestCase):
             for file in old.iterdir():
                 if file.name!='runtime.env': self.assertEqual(file.read_bytes(),(new/file.name).read_bytes())
 
+    # 푸시 프로젝트 값이 빠졌으면 실제 CLI가 임시 키를 쓰거나 원격 명령을 호출하기 전에 중단되는지 확인한다.
     def test_invalid_public_input_fails_before_any_runtime_key_write_or_transport(self):
         # 준비: 비밀키/SSH 환경을 제공하지 않아도 순수 설정 오류가 먼저 나와야 한다.
         env={'GITHUB_SHA':'a'*40,'GITHUB_RUN_ID':'1','GITHUB_RUN_ATTEMPT':'1','OCI_HOST':'192.0.2.30',
@@ -127,6 +134,7 @@ class ShipMobilePushTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'^INVALID_CHAT_MOBILE_PUSH_PROJECT$'): ship.main()
             write.assert_not_called();transport.assert_not_called()
 
+    # 공개 입력을 반영한 런타임 JSON을 먼저 만들며 파일 쓰기에서 중단하면 이후 전송이 시작되지 않는지 확인한다.
     def test_main_consumes_public_settings_before_serializing_runtime_json(self):
         # 준비: 첫 runtime.json 쓰기 직전에서 중단하여 키 접근/원격 호출 없이 실제 main의 전달 값을 확인한다.
         class Captured(RuntimeError): pass
@@ -145,6 +153,7 @@ class ShipMobilePushTests(unittest.TestCase):
             captured=json.loads(write.call_args.args[0]);self.assertEqual(captured['mobile_push'],PUBLIC)
             self.assertEqual(captured['nested'],{'private':PRIVATE});transport.assert_not_called()
 
+    # 워크플로가 공개 변수를 한 번씩 전달하고 메인 코드의 CHAT 분기에서만 읽는지 정적으로 확인한다.
     def test_workflow_uses_public_variables_once_and_reads_them_only_in_chat_branch(self):
         # 준비 / 실행
         workflow=(HERE.parents[1]/'.github/workflows/deploy.yaml').read_text(encoding='utf-8')

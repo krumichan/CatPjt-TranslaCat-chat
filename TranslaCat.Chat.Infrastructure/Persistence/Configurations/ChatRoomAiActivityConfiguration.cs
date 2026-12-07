@@ -7,6 +7,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatRoomAiActivityConfiguration : IEntityTypeConfiguration<ChatRoomAiActivityEntity>
 {
+    /// <summary>방의 단일 활동 상태와 다음 실행 시각·리스 만료에 대한 조회 인덱스를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatRoomAiActivityEntity> builder)
     {
         builder.ToTable("chat_room_ai_activity");

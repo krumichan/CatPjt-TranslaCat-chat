@@ -71,6 +71,11 @@ public static class ChatAiExecutionPolicy
         required = new[] { "shouldRespond", "reply", "languageCode" }
     };
 
+    /// <summary>
+    /// 방, AI 구성원, 트리거와 문맥을 검증해 공용 AI가 한 번 호출할 명령을 만든다.
+    /// 시간 한도는 1~300,000ms이며, 잘못된 필드나 시간 표기는 ArgumentException으로 전달한다.
+    /// 방·프로필·메시지의 텍스트는 별도 입력으로 직렬화한다. 이 함수에서 모델을 실행하지 않는다.
+    /// </summary>
     public static ChatModelExecutionCommand Build(ChatAiReplyRequest request, int remainingMilliseconds = 20_000)
     {
         // 기존 Python DTO의 문자열 strip과 필드·문맥 한계를 실행 전에 적용한다.
@@ -79,7 +84,8 @@ public static class ChatAiExecutionPolicy
             || (request.TriggerType == "REVIVAL" && request.TriggerMessage is not null)
             || (request.TriggerType != "REVIVAL" && request.TriggerMessage is null)
             || !LengthBetween(request.RequestId, 1, 100)
-            || request.Room.RoomId <= 0 || request.Room.RoomType is not ("GROUP" or "OPEN")
+            || request.Room.RoomId <= 0
+            || request.Room.RoomType is not ("GROUP" or "OPEN")
             || !LengthBetween(request.Room.Name, 0, 200)
             || !LengthBetween(request.Room.Description, 0, 2000)
             || request.AiMember.AiMemberId <= 0
@@ -100,7 +106,8 @@ public static class ChatAiExecutionPolicy
                 || !LengthBetween(trigger.SenderId, 1, 100)
                 || !LengthBetween(trigger.SenderName, 1, 100)
                 || !LengthBetween(trigger.Content, 1, 5000)))
-            || request.ContextMessages.Sum(message => message.Content.EnumerateRunes().Count()) > request.ContextMaxCharacters
+            || request.ContextMessages.Sum(message => message.Content.EnumerateRunes().Count())
+                > request.ContextMaxCharacters
             || request.ReplyMaxCharacters is < 1 or > 4000
             || remainingMilliseconds is < 1 or > 300_000)
         {
@@ -153,6 +160,8 @@ public static class ChatAiExecutionPolicy
                 createdAt = FormatTimestamp(message.CreatedAt)
             }).ToArray()
         };
+
+        // 필드 구조를 먼저 직렬화한 뒤 이전 Python 구현처럼 보조 평면의 이스케이프 쌍을 실제 문자로 쓴다.
         string data = JsonSerializer.Serialize(payload, PromptJson);
         data = Regex.Replace(data, @"(?<!\\)\\u(D[89AB][0-9A-F]{2})\\u(D[CDEF][0-9A-F]{2})", match =>
         {
@@ -161,6 +170,8 @@ public static class ChatAiExecutionPolicy
             int low = int.Parse(match.Groups[2].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
             return char.ConvertFromUtf32(char.ConvertToUtf32((char)high, (char)low));
         }, RegexOptions.IgnoreCase);
+
+        // 고정 지시와 직렬화한 사용자 데이터를 별도 영역에 넣고 응답 언어·길이를 명시한다.
         string prompt = $"""
             # Current task
             Trigger-specific instruction:
@@ -184,6 +195,11 @@ public static class ChatAiExecutionPolicy
             2048, remainingMilliseconds, 1, ResponseSchema, "AI_CHAT_REPLY", false, "AI_CHAT_REPLY");
     }
 
+    /// <summary>
+    /// 모델의 구조화 응답에서 발화 여부를 읽어 원래 요청 ID와 함께 반환한다.
+    /// 발화할 때는 요청의 원문 언어를 확인하고, 답변 길이는 유니코드 코드 포인트 단위로 제한한다.
+    /// 형식이 잘못되거나 발화 값이 비어 있으면 InvalidOperationException으로 처리한다.
+    /// </summary>
     public static ChatAiReplyResponse Normalize(ChatAiReplyRequest request, JsonElement result)
     {
         // 모델의 업무 판정과 언어·길이 검사는 CHAT이 수행한다.
@@ -194,17 +210,21 @@ public static class ChatAiExecutionPolicy
             throw new InvalidOperationException("AI chat reply response is invalid.");
         }
 
+        // 발화하지 않기로 했으면 답변과 언어를 소비하지 않고 바로 빈 응답을 반환한다.
         if (shouldRespond.ValueKind == JsonValueKind.False)
         {
             return new(request.RequestId.Trim(), false, null, null);
         }
 
-        if (!result.TryGetProperty("reply", out var replyElement) || replyElement.ValueKind != JsonValueKind.String
-            || !result.TryGetProperty("languageCode", out var languageElement) || languageElement.ValueKind != JsonValueKind.String)
+        if (!result.TryGetProperty("reply", out var replyElement)
+            || replyElement.ValueKind != JsonValueKind.String
+            || !result.TryGetProperty("languageCode", out var languageElement)
+            || languageElement.ValueKind != JsonValueKind.String)
         {
             throw new InvalidOperationException("AI chat reply response is invalid.");
         }
 
+        // 길이를 자르기 전에 공급자가 반환한 언어와 비어 있지 않은 답변인지 검증한다.
         string reply = replyElement.GetString()!.Trim();
         string language = languageElement.GetString()!.Trim();
         string expectedLanguage = request.AiMember.OriginalLanguageCode.Trim();
@@ -214,7 +234,9 @@ public static class ChatAiExecutionPolicy
         }
 
         // Python의 slice는 Unicode code point 단위이므로 UTF-16 code unit으로 자르지 않는다.
-        string bounded = string.Concat(reply.EnumerateRunes().Take(request.ReplyMaxCharacters).Select(rune => rune.ToString())).TrimEnd();
+        string bounded = string.Concat(reply.EnumerateRunes()
+            .Take(request.ReplyMaxCharacters)
+            .Select(rune => rune.ToString())).TrimEnd();
         if (bounded.Length == 0)
         {
             throw new InvalidOperationException("AI chat reply response is empty.");
@@ -223,6 +245,7 @@ public static class ChatAiExecutionPolicy
         return new(request.RequestId.Trim(), true, bounded, expectedLanguage);
     }
 
+    // 원본의 null 가능 필드를 유지하면서 필드별 앞뒤 공백만 정리한 복사본을 반환한다.
     private static ChatAiReplyRequest NormalizeInput(ChatAiReplyRequest request)
     {
         var trigger = request.TriggerMessage is null ? null : request.TriggerMessage with
@@ -231,6 +254,8 @@ public static class ChatAiExecutionPolicy
             SenderName = request.TriggerMessage.SenderName.Trim(),
             Content = request.TriggerMessage.Content.Trim()
         };
+
+        // 원문의 문맥 순서를 유지하고 각 메시지의 필드만 정리한다.
         var context = request.ContextMessages.Select(message => message with
         {
             SenderType = message.SenderType.Trim(),
@@ -261,6 +286,7 @@ public static class ChatAiExecutionPolicy
         };
     }
 
+    // 양끝을 포함해 유니코드 코드 포인트 수를 검사한다. null은 최소가 0인 선택 필드에서 허용된다.
     private static bool LengthBetween(string? value, int minimum, int maximum)
     {
         if (value is null)
@@ -272,6 +298,7 @@ public static class ChatAiExecutionPolicy
         return length >= minimum && length <= maximum;
     }
 
+    // 시간대 표기 없는 기존 요청 형식으로 직렬화한다. UTC나 로컬 Kind를 암묵적으로 변환하지 않는다.
     private static string FormatTimestamp(DateTime value)
     {
         if (value.Kind != DateTimeKind.Unspecified)

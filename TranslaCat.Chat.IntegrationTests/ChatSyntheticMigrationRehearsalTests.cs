@@ -24,6 +24,7 @@ public sealed class ChatSyntheticMigrationRehearsalTests
     private static readonly DateTime At = new DateTime(2026, 9, 26, 12, 34, 56).AddTicks(1234560);
 
     [Fact]
+    // 전용 합성 카탈로그에서 14개 테이블의 값, 실패 롤백, 재실행 거절과 실제 키 제약을 확인한다.
     public async Task Owned_synthetic_fourteen_table_copy_preserves_data_rolls_back_failure_and_refuses_rerun()
     {
         // 준비: 기존 test/default catalog에 접근하지 않고 이 실행에서 생성한 source/target만 사용한다.
@@ -94,6 +95,7 @@ public sealed class ChatSyntheticMigrationRehearsalTests
         await rehearsal.RecordAsync("VERIFIED_SYNTHETIC_ONLY_PRESERVED", actual);
     }
 
+    // 복사 계약에서 제외한 큐, 안전 정책, 프로필 작업 테이블이 지정 카탈로그에서 모두 비어 있는지 확인한다.
     private static async Task AssertEmptyPushTablesAsync(ChatDbContext context)
     {
         Assert.False(await context.ChatPushOutbox.AnyAsync());
@@ -124,6 +126,7 @@ public sealed class ChatSyntheticMigrationRehearsalTests
         Assert.Throws<InvalidOperationException>(() => ChatSyntheticMigrationRehearsal.ValidateFreshCatalogPair(source, target, occupied));
     }
 
+    // 실제 사용자 자료 없이 큰 ID, 값의 null 여부와 정밀도를 구분할 수 있는 고정 행을 원천 카탈로그에 넣는다.
     private static async Task SeedSyntheticSourceAsync(ChatSyntheticMigrationRehearsal rehearsal)
     {
         await using var context = rehearsal.Source();
@@ -370,8 +373,10 @@ public sealed class ChatSyntheticMigrationRehearsalTests
         await transaction.CommitAsync();
     }
 
+    // 복사한 ID 이후 새 식별자가 발급되는지와 고아 프로필이 거절되는지 확인한 뒤 양쪽 시험 삽입을 되돌린다.
     private static async Task VerifyGeneratedIdentityAndForeignKeyAsync(ChatSyntheticMigrationRehearsal rehearsal)
     {
+        // 먼저 유효한 부모에 대한 삽입으로 복사된 큰 ID 다음에 발급되는 식별자를 관찰한다.
         await using (var context = rehearsal.Target())
         {
             await using var transaction = await context.Database.BeginTransactionAsync();
@@ -397,6 +402,7 @@ public sealed class ChatSyntheticMigrationRehearsalTests
         await invalidTransaction.RollbackAsync();
     }
 
+    // 필요한 경우 컨텍스트의 연결을 연 뒤 테스트 메타데이터 조회의 단일 값을 Int64로 반환한다.
     private static async Task<long> ScalarAsync(ChatDbContext context, string sql)
     {
         var connection = context.Database.GetDbConnection();

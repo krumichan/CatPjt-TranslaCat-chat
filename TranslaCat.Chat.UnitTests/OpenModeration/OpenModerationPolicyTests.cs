@@ -35,6 +35,7 @@ public sealed class OpenModerationPolicyTests
     }
 
     [Fact]
+    // 운영 사유가 기존 Java 공백·trim 규칙과 UTF-16 길이 한도를 사용하는지 확인한다.
     public void Reason_preserves_Java_blank_trim_and_UTF16_length()
     {
         // 준비

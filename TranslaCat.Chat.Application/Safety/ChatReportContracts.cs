@@ -30,6 +30,7 @@ public static class ChatReportPolicy
         { "PENDING", "IN_REVIEW", "RESOLVED", "DISMISSED" };
     public const int EvidenceRetentionDays = 90;
 
+    /// <summary>사용자와 방, 신고 대상 한 개, 사유와 요청 ID의 형식을 검증한다. 저장 전에 잘못된 신고를 업무 오류로 반환한다.</summary>
     public static void ValidateCreate(long userId, long roomId, ChatReportCreateRequest request)
     {
         // 대상 종류마다 한 식별자만 허용한다. OPEN 실제 계정 ID를 client가 지정할 수 없다.

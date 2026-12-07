@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class UserChatLanguageSettingConfiguration : IEntityTypeConfiguration<UserChatLanguageSettingEntity>
 {
+    /// <summary>사용자별 단일 언어 설정과 원문·번역 언어 코드의 기존 길이를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<UserChatLanguageSettingEntity> builder)
     {
         builder.ToTable("user_chat_language_setting");

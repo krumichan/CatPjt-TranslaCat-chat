@@ -5,12 +5,13 @@ namespace TranslaCat.Chat.UnitTests.Read;
 
 public sealed partial class ChatReadApplicationTests
 {
+    /// <summary>진전과 제자리 요청 모두에서 작업과 flush가 끝나도 커밋 전까지 응답과 이벤트 전달을 보류하는지 검사한다.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Callback_completion_and_flush_do_not_deliver_or_return_success_before_commit(bool noOp)
     {
-        // 준비
+        // 요청에 따라 실제 전진과 제자리 경로를 만들고 커밋 결정을 제어할 세션을 준비한다.
         var prior = new ReadCursor(noOp ? 100 : 40, PreviousReadAt);
         var session = CreateSession(prior);
         session.AddMessage(Message(100));
@@ -40,14 +41,20 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(session.Registered.Count, session.Delivered.Count);
         Assert.Equal(100, response.LastReadMessageId);
         Assert.Equal(0, session.PendingCount);
+        // 실제 전진 경로에서는 저장과 두 이벤트가 커밋 전후에 각각 놓였는지 전체 순서를 확인한다.
         if (!noOp)
         {
             Assert.Equal(
-                ["begin", "access", "member", "message", "save-flush", "count", "register-self", "register-room", "work-completed", "commit", "deliver-self", "deliver-room"],
+                [
+                    "begin", "access", "member", "message", "save-flush", "count",
+                    "register-self", "register-room", "work-completed", "commit",
+                    "deliver-self", "deliver-room"
+                ],
                 session.Trace);
         }
     }
 
+    /// <summary>저장 또는 읽지 않은 개수 조회가 실패하면 호출자에게 예외를 돌려주고 위치와 발행 요청을 롤백하는지 검사한다.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -67,10 +74,10 @@ public sealed partial class ChatReadApplicationTests
             session.CountFailure = failure;
         }
 
-        // 실행
+        // 첫 번째 또는 두 번째 저장소 호출에서 동일한 예외 객체가 호출자에게 전달되는지 관측한다.
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecuteCommittedAsync(session, 100));
 
-        // 검증
+        // 저장 시도 이력은 남아도 커밋 위치와 발행 상태에는 실패한 요청의 결과가 반영되지 않아야 한다.
         Assert.Same(failure, error);
         Assert.Single(session.Saves);
         Assert.Equal(failSave ? 0 : 1, session.CountRequests.Count);
@@ -82,6 +89,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(0, session.PendingCount);
     }
 
+    /// <summary>트랜잭션 작업이 끝난 뒤 커밋이 실패하거나 롤백이 요청되면 등록된 알림이 폐기되는지 검사한다.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -121,6 +129,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Empty(session.Delivered);
     }
 
+    /// <summary>본인 알림의 게시가 실패해도 읽음 위치는 커밋 상태이고 채팅방 알림은 별도로 시도하는지 검사한다.</summary>
     [Fact]
     public async Task Publisher_failure_keeps_commit_and_attempts_remaining_independent_intent()
     {
@@ -146,6 +155,7 @@ public sealed partial class ChatReadApplicationTests
             session.Trace.TakeLast(4));
     }
 
+    /// <summary>첫 요청의 이벤트를 롤백한 뒤 다음 요청을 실행해 다른 채팅방이나 사용자에게 섞여 전달되지 않는지 검사한다.</summary>
     [Fact]
     public async Task Rolled_back_pending_events_do_not_leak_into_next_room_and_user_transaction()
     {
@@ -176,7 +186,7 @@ public sealed partial class ChatReadApplicationTests
         second.AllowCommit();
         var response = await service.MarkAsReadAsync(77, 99, new ChatRoomReadRequest(25));
 
-        // 검증
+        // 다음 요청의 본인·채팅방 알림을 새 사용자와 방의 ID로 대조해 트랜잭션 격리를 확인한다.
         Assert.Equal(2, transaction.ExecutionCount);
         Assert.Empty(first.Delivered);
         Assert.Equal(0, first.PendingCount);
@@ -192,6 +202,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(99, response.ChatRoomId);
     }
 
+    /// <summary>같거나 더 오래된 위치가 연속으로 요청되어도 커밋 위치는 전진만 하고, 변경 이벤트는 실제 전진에만 생기는지 검사한다.</summary>
     [Fact]
     public async Task Repeated_and_reverse_requests_keep_each_transactions_result_and_event_branch()
     {
@@ -211,7 +222,7 @@ public sealed partial class ChatReadApplicationTests
             transaction.Enqueue(session);
             session.AllowCommit();
 
-            // 실행
+            // 각 요청에는 직전 커밋이 반영된 세션을 제공해 서비스가 커서를 결정하게 한다.
             var response = await service.MarkAsReadAsync(UserId, RoomId, new ChatRoomReadRequest(candidates[index]));
 
             // 검증: 순차 요청 검증이며 DB 경쟁/lock 검증이 아니다.
@@ -231,6 +242,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(4, transaction.ExecutionCount);
     }
 
+    /// <summary>알림을 등록한 뒤 원본 요청, 멤버, 읽지 않은 개수와 시계를 바꿔도 커밋 후 응답과 알림이 등록 당시 값을 사용하는지 검사한다.</summary>
     [Fact]
     public async Task Registered_snapshots_do_not_reread_mutated_fixture_request_or_clock_after_commit()
     {
@@ -273,6 +285,7 @@ public sealed partial class ChatReadApplicationTests
             Assert.IsType<ChatMemberReadUpdated>(session.Delivered[1]));
     }
 
+    /// <summary>이미 취소된 토큰을 전달하면 트랜잭션을 열기 전에 호출이 취소되는지 검사한다.</summary>
     [Fact]
     public async Task Already_cancelled_request_does_not_start_transaction()
     {
@@ -290,6 +303,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Equal(0, transaction.ExecutionCount);
     }
 
+    /// <summary>개수 조회 직후와 커밋 대기 중의 두 취소 시점 모두에서 미커밋 위치와 등록된 알림을 폐기하는지 검사한다.</summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -314,7 +328,7 @@ public sealed partial class ChatReadApplicationTests
         source.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
 
-        // 검증
+        // 취소한 지점에 따라 등록 이력 수는 달라도 최종 커밋과 실제 전달은 없어야 한다.
         Assert.All(session.Tokens, token => Assert.Equal(source.Token, token));
         Assert.Equal(cancelAfterCount ? 0 : 2, session.Registered.Count);
         Assert.Equal(prior, session.CommittedCursor);
@@ -324,6 +338,7 @@ public sealed partial class ChatReadApplicationTests
         Assert.Empty(session.Delivered);
     }
 
+    /// <summary>커밋이 끝난 뒤 호출자가 취소해도 저장 위치와 이미 인계된 알림의 결과가 유지되는지 검사한다.</summary>
     [Fact]
     public async Task Cancellation_after_commit_does_not_reclassify_committed_read_as_rollback()
     {

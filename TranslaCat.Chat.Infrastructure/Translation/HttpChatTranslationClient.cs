@@ -11,6 +11,7 @@ public sealed class HttpChatTranslationClient : IChatTranslationClient
     private readonly ChatTranslationOptions options;
     private readonly ChatExternalApiCircuitBreaker circuit;
 
+    /// <summary>검증한 번역 옵션과 전송 클라이언트로 구성한다. 제공된 회로가 있으면 여러 번역 클라이언트가 같은 상태를 공유한다.</summary>
     public HttpChatTranslationClient(HttpClient client, ChatTranslationOptions options,
         ChatExternalApiCircuitBreaker? circuit = null)
     {
@@ -22,6 +23,10 @@ public sealed class HttpChatTranslationClient : IChatTranslationClient
 
     public bool IsConfigured => options.IsConfigured;
 
+    /// <summary>
+    /// 원문과 대상 언어를 전달해 번역하고 유효한 텍스트를 반환한다. 각 시도에는 설정된 기한이 적용된다.
+    /// 공급자의 재시도 지시가 작업의 대기 범위를 넘으면 지연 예외로 전달하며, 호출자의 취소는 즉시 전파한다.
+    /// </summary>
     public async Task<string> TranslateAsync(string text, string targetLanguageCode, CancellationToken cancellationToken)
     {
         if (!IsConfigured)
@@ -37,7 +42,7 @@ public sealed class HttpChatTranslationClient : IChatTranslationClient
         {
             try
             {
-                // 원본 Retry가 CircuitBreaker를 감싼다. 4xx/JSON decode/회로 차단도 기본 재시도 대상이다.
+                // 각 실제 전송을 먼저 회로에서 관찰한다. 실패한 뒤 바깥 반복이 오류 분류와 남은 시도에 따라 재시도를 결정한다.
                 translated = await circuit.ExecuteAsync(
                     token => SendOnceAsync(command, token), cancellationToken);
                 break;
@@ -48,13 +53,15 @@ public sealed class HttpChatTranslationClient : IChatTranslationClient
             }
             catch (ChatModelExecutionFailure failure)
             {
-                // 인증·schema·refusal은 한 번만 판정한다. 긴 Retry-After는 lease를 넘겨 재시도하지 않는다.
+                // 먼저 공급자가 재시도할 수 있는 실패로 분류했는지 확인한다. 재시도 불가 오류를 지연 작업으로 바꾸지 않는다.
                 if (!failure.Retryable)
                 {
                     throw new InvalidOperationException("AI Server Chat Translation Error", failure);
                 }
 
-                if (failure.RetryAfterSeconds is int delay && TimeSpan.FromSeconds(delay) > options.RetryWait)
+                // 현재 요청의 대기보다 긴 공급자 지시는 호출자에게 넘겨 조기 재시도를 피한다.
+                if (failure.RetryAfterSeconds is int delay
+                    && TimeSpan.FromSeconds(delay) > options.RetryWait)
                 {
                     throw new ChatExecutionDeferredException(
                         "AI Server Chat Translation Error", TimeSpan.FromSeconds(delay), failure);
@@ -90,6 +97,7 @@ public sealed class HttpChatTranslationClient : IChatTranslationClient
         return ChatMessageText.Trim(normalized);
     }
 
+    // 한 번의 HTTP 시도를 수행한다. 연결된 취소로 응답 본문까지 제한하고 문자열이 아닌 출력은 전송 형식 오류로 처리한다.
     private async Task<string?> SendOnceAsync(ChatModelExecutionCommand command, CancellationToken cancellationToken)
     {
         using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

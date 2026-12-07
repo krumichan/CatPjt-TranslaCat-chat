@@ -6,6 +6,7 @@ namespace TranslaCat.Chat.Infrastructure.Persistence.Configurations;
 
 internal sealed class ChatRoomMemberConfiguration : IEntityTypeConfiguration<ChatRoomMemberEntity>
 {
+    /// <summary>방당 사용자 한 명의 멤버 행, 읽음과 가입 시각 정밀도, 활성 멤버 조회를 설정한다.</summary>
     public void Configure(EntityTypeBuilder<ChatRoomMemberEntity> builder)
     {
         builder.ToTable("chat_room_member");
