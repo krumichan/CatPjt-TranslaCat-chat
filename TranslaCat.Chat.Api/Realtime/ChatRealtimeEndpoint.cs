@@ -15,27 +15,10 @@ public sealed class ChatRealtimeEndpoint(IServiceScopeFactory scopeFactory, Chat
 {
     public async Task HandleAsync(HttpContext context)
     {
-        // 운영 브라우저 origin은 명시 목록을 요구한다. Origin 없는 내부 연결도 별도 서비스 인증을 통과해야 한다.
-        if (!context.RequestServices.GetRequiredService<IHostEnvironment>().IsEnvironment("Testing")
-            && context.Request.Headers.ContainsKey("Origin")
-            && (context.Request.Headers.Origin.Count != 1
-                || !options.AllowedOrigins.Contains(context.Request.Headers.Origin.ToString(), StringComparer.Ordinal)))
+        // 업그레이드 전에 HTTP 경계에서 Origin과 선택할 STOMP 규약을 확정한다.
+        if (ChatWebSocketUpgrade.Negotiate(context, options, out var protocol) is { } rejection)
         {
-            context.Response.StatusCode = StatusCodes.Status403Forbidden;
-            return;
-        }
-
-        // native WebSocket만 이 endpoint에서 처리한다. SockJS HTTP fallback을 성공처럼 응답하지 않는다.
-        if (!context.WebSockets.IsWebSocketRequest)
-        {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
-            return;
-        }
-        var offered = context.WebSockets.WebSocketRequestedProtocols;
-        var protocol = offered.Contains("v12.stomp") ? "v12.stomp" : offered.Contains("v11.stomp") ? "v11.stomp" : null;
-        if (offered.Count > 0 && protocol is null)
-        {
-            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.StatusCode = rejection;
             return;
         }
 
@@ -148,6 +131,7 @@ public sealed class ChatRealtimeEndpoint(IServiceScopeFactory scopeFactory, Chat
         {
             throw new ChatStompProtocolException();
         }
+
         _ = NegotiateVersion(frame);
         var authorization = Required(frame, "Authorization");
         if (!authorization.StartsWith("Bearer ", StringComparison.Ordinal))
@@ -309,6 +293,7 @@ public sealed class ChatRealtimeEndpoint(IServiceScopeFactory scopeFactory, Chat
             {
                 return;
             }
+
             var body = exception switch
             {
                 ChatReadException access => CreateErrorBody("CHAT_WEBSOCKET_UNAUTHORIZED", access.Message),
