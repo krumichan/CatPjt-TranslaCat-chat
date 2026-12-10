@@ -110,6 +110,7 @@ static void Require(bool condition, string operation)
     }
 }
 
+// 시험 작업의 액세스가 Redis NOPERM으로 거절된 경우만 확인을 통과한다. 다른 오류와 예상 밖의 허용은 전달한다.
 static async Task DeniedAsync(Func<Task> action, string operation)
 {
     try
