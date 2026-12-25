@@ -1,11 +1,16 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using TranslaCat.Chat.Application.Rooms;
+using TranslaCat.Chat.Infrastructure.Persistence;
 using TranslaCat.Chat.Infrastructure.Persistence.Entities;
+using TranslaCat.Chat.Infrastructure.Persistence.Repositories;
 
 namespace TranslaCat.Chat.IntegrationTests;
 
@@ -153,6 +158,85 @@ public sealed class ChatRoomRuntimeTests(ChatMySqlFixture fixture)
         Assert.Equal(HttpStatusCode.BadRequest, (await host.Client.SendAsync(denied)).StatusCode);
     }
 
+    [Fact]
+    public async Task List_aggregates_unread_across_rooms_and_batches_repeated_friend_partner()
+    {
+        // 준비: 세 방 중 두 친구 방은 같은 상대를 갖고, 나머지는 읽음 cursor가 전진해 있다.
+        long owner = Random.Shared.NextInt64(4000001, 5000000);
+        long partner = owner + 1;
+        var first = await fixture.SeedReadRoomAsync("DIRECT", owner);
+        var second = await fixture.SeedReadRoomAsync("DIRECT", owner);
+        var group = await fixture.SeedReadRoomAsync("GROUP", owner);
+        await using (var context = await fixture.Contexts.CreateDbContextAsync())
+        {
+            await context.ChatRooms.Where(room => room.Id == first.RoomId || room.Id == second.RoomId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(room => room.SourceType, "FRIEND"));
+            await context.ChatRoomMembers.Where(member => member.Id == group.MemberId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(member => member.LastReadMessageId, group.FirstId));
+            context.ChatRoomMembers.AddRange(new ChatRoomMemberEntity
+            {
+                ChatRoomId = first.RoomId, UserId = partner, Role = "MEMBER",
+                JoinedAt = ChatMySqlFixture.Epoch, CreatedAt = ChatMySqlFixture.Epoch, UpdatedAt = ChatMySqlFixture.Epoch
+            }, new ChatRoomMemberEntity
+            {
+                ChatRoomId = second.RoomId, UserId = partner, Role = "MEMBER",
+                JoinedAt = ChatMySqlFixture.Epoch, CreatedAt = ChatMySqlFixture.Epoch, UpdatedAt = ChatMySqlFixture.Epoch
+            });
+            await context.SaveChangesAsync();
+        }
+        var accounts = new SyntheticAccounts();
+        await using var host = await ChatRuntimeTestHost.StartAsync(fixture, Prefix(),
+            configure: services => services.AddSingleton<IChatRoomAccountReader>(accounts));
+
+        // 실행
+        using var request = Request(host, owner, HttpMethod.Get, "/api/v1/chat/rooms");
+        using var response = await host.Client.SendAsync(request);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+
+        // 검증: SQL 집계는 방마다 분리되고 Core 대상은 중복 없이 한 묶음이다.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var rooms = json.RootElement.GetProperty("body").GetProperty("chatRooms").EnumerateArray()
+            .ToDictionary(item => item.GetProperty("id").GetInt64());
+        Assert.Equal(3, rooms.Count);
+        Assert.Equal(2, rooms[first.RoomId].GetProperty("unreadCount").GetInt64());
+        Assert.Equal(2, rooms[second.RoomId].GetProperty("unreadCount").GetInt64());
+        Assert.Equal(1, rooms[group.RoomId].GetProperty("unreadCount").GetInt64());
+        Assert.Equal(2, rooms[first.RoomId].GetProperty("memberCount").GetInt64());
+        Assert.Equal(1, accounts.BatchCalls);
+        Assert.Equal(new[] { partner }, accounts.LastBatch);
+    }
+
+    [Fact]
+    public async Task List_SQL_read_count_is_constant_as_room_count_grows()
+    {
+        // 준비: 실제 MySQL과 interceptor로 방 한 개의 조회 수를 먼저 측정한다.
+        long owner = Random.Shared.NextInt64(5000001, 6000000);
+        await fixture.SeedReadRoomAsync("GROUP", owner);
+        var counter = new CountingReaderInterceptor();
+        var options = new DbContextOptionsBuilder<ChatDbContext>()
+            .UseMySQL(fixture.ConnectionString).AddInterceptors(counter).Options;
+        var store = new EfChatRoomStore(new PooledDbContextFactory<ChatDbContext>(options));
+        await store.ListAsync(owner, default);
+        counter.Reset();
+
+        // 실행: 같은 계정의 방을 네 개로 늘리고 두 목록을 같은 저장소로 읽는다.
+        var single = await store.ListAsync(owner, default);
+        var oneRoomReads = counter.ReadCount;
+        for (var index = 0; index < 3; index++)
+        {
+            await fixture.SeedReadRoomAsync("GROUP", owner);
+        }
+        counter.Reset();
+        var many = await store.ListAsync(owner, default);
+        var fourRoomReads = counter.ReadCount;
+
+        // 검증: 방 수가 늘어도 SQL 읽기 횟수는 늘지 않는다.
+        Assert.Single(single);
+        Assert.Equal(4, many.Count);
+        Assert.Equal(oneRoomReads, fourRoomReads);
+        Assert.InRange(fourRoomReads, 1, 4);
+    }
+
     private async Task<ChatRuntimeTestHost> HostAsync()
     {
         return await ChatRuntimeTestHost.StartAsync(fixture, Prefix(),
@@ -186,6 +270,9 @@ public sealed class ChatRoomRuntimeTests(ChatMySqlFixture fixture)
     }
     private sealed class SyntheticAccounts : IChatRoomAccountReader
     {
+        public int BatchCalls { get; private set; }
+        public IReadOnlyList<long> LastBatch { get; private set; } = [];
+
         public Task EnsureUserExistsAsync(long? userId, CancellationToken cancellationToken)
         {
             return userId is null
@@ -200,6 +287,45 @@ public sealed class ChatRoomRuntimeTests(ChatMySqlFixture fixture)
         public Task<ChatDirectPartner> GetDirectPartnerAsync(long userId, CancellationToken cancellationToken)
         {
             return Task.FromResult(new ChatDirectPartner(userId, "synthetic", "합성 사용자", null, null, null, null));
+        }
+
+        public async Task<IReadOnlyDictionary<long, ChatDirectPartner>> GetDirectPartnersAsync(
+            IReadOnlyList<long> userIds, CancellationToken cancellationToken)
+        {
+            BatchCalls++;
+            LastBatch = userIds.ToArray();
+            var partners = new Dictionary<long, ChatDirectPartner>();
+            foreach (var userId in userIds)
+            {
+                partners.Add(userId, await GetDirectPartnerAsync(userId, cancellationToken));
+            }
+
+            return partners;
+        }
+    }
+
+    private sealed class CountingReaderInterceptor : DbCommandInterceptor
+    {
+        private int readCount;
+        public int ReadCount => Volatile.Read(ref readCount);
+
+        // 앞선 목록 조회 뒤 다음 조회의 SQL 횟수만 잰다.
+        public void Reset()
+        {
+            Interlocked.Exchange(ref readCount, 0);
+        }
+
+        /// <summary>실제 MySQL SELECT reader 실행 수를 센다. 트랜잭션 제어는 제외한다.</summary>
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+            {
+                Interlocked.Increment(ref readCount);
+            }
+
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
         }
     }
 }

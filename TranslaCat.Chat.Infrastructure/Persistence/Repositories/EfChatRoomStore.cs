@@ -74,6 +74,7 @@ public sealed class EfChatRoomStore(
             {
                 throw new ChatRoomException("사용자를 찾을 수 없습니다.");
             }
+
             var setting = await context.UserChatLanguageSettings.AsNoTracking()
                 .SingleOrDefaultAsync(value => value.UserId == memberId.Value, cancellationToken);
             context.ChatRoomMembers.Add(new ChatRoomMemberEntity
@@ -128,27 +129,88 @@ public sealed class EfChatRoomStore(
     public async Task<IReadOnlyList<ChatRoomListItem>> ListAsync(long userId, CancellationToken cancellationToken)
     {
         long[] blocked = contentPolicy is null ? [] : (await contentPolicy.BlockedSendersAsync(userId, cancellationToken)).ToArray();
-        await using var context = await contexts.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
-        var rooms = await context.ChatRooms.AsNoTracking().Where(room => room.Active && room.DeletedAt == null
-                && context.ChatRoomMembers.Any(member => member.ChatRoomId == room.Id && member.UserId == userId && member.Active && member.DeletedAt == null)
-                && (room.RoomType != "OPEN" || context.OpenChatRooms.Any(open => open.ChatRoomId == room.Id && open.Status == "ACTIVE")))
-            .OrderByDescending(room => room.UpdatedAt).ToListAsync(cancellationToken);
-        var result = new List<ChatRoomListItem>();
+        List<ChatRoomEntity> rooms;
+        Dictionary<long, List<long>> membersByRoom;
+        Dictionary<long, long> unreadByRoom;
+
+        // 방, 활성 회원과 미읽음 집계를 한 DB snapshot에서 각각 집합 조회한다.
+        await using (var context = await contexts.CreateDbContextAsync(cancellationToken))
+        await using (var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken))
+        {
+            rooms = await context.ChatRooms.AsNoTracking().Where(room => room.Active && room.DeletedAt == null
+                    && context.ChatRoomMembers.Any(member => member.ChatRoomId == room.Id && member.UserId == userId && member.Active && member.DeletedAt == null)
+                    && (room.RoomType != "OPEN" || context.OpenChatRooms.Any(open => open.ChatRoomId == room.Id && open.Status == "ACTIVE")))
+                .OrderByDescending(room => room.UpdatedAt).ToListAsync(cancellationToken);
+            var roomIds = rooms.Select(room => room.Id).ToArray();
+            if (roomIds.Length == 0)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return [];
+            }
+
+            var members = await context.ChatRoomMembers.AsNoTracking()
+                .Where(member => roomIds.Contains(member.ChatRoomId) && member.Active && member.DeletedAt == null)
+                .Select(member => new { member.ChatRoomId, member.UserId })
+                .ToListAsync(cancellationToken);
+            membersByRoom = members.GroupBy(member => member.ChatRoomId)
+                .ToDictionary(group => group.Key, group => group.Select(member => member.UserId).ToList());
+
+            var unreadRows = await (
+                from message in context.ChatMessages.AsNoTracking()
+                join mine in context.ChatRoomMembers.AsNoTracking() on message.ChatRoomId equals mine.ChatRoomId
+                where roomIds.Contains(message.ChatRoomId)
+                    && mine.UserId == userId && mine.Active && mine.DeletedAt == null
+                    && message.Status == "SENT" && message.DeletedAt == null && message.MessageType != "SYSTEM"
+                    && message.CreatedAt >= mine.JoinedAt
+                    && (message.SenderType == "AI" || (message.SenderType == "USER"
+                        && message.SenderUserId.HasValue && message.SenderUserId.Value != userId))
+                    && (message.SenderUserId == null || !blocked.Contains(message.SenderUserId.Value))
+                    && (mine.LastReadMessageId == null || message.Id > mine.LastReadMessageId)
+                group message by message.ChatRoomId into groupByRoom
+                select new { RoomId = groupByRoom.Key, Count = groupByRoom.LongCount() })
+                .ToListAsync(cancellationToken);
+            unreadByRoom = unreadRows.ToDictionary(row => row.RoomId, row => row.Count);
+
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        // Core와 Presence는 DB transaction이 끝난 뒤 중복 상대 ID에 대해서만 조회한다.
+        var partnerIdsByRoom = rooms.Where(room => room.RoomType == "DIRECT" && room.SourceType == "FRIEND")
+            .Select(room => (room.Id, PartnerId: membersByRoom[room.Id].FirstOrDefault(id => id != userId)))
+            .Where(pair => pair.PartnerId > 0)
+            .ToDictionary(pair => pair.Id, pair => pair.PartnerId);
+        var partnerIds = partnerIdsByRoom.Values.Distinct().ToArray();
+        var partners = partnerIds.Length == 0
+            ? new Dictionary<long, ChatDirectPartner>()
+            : await (accounts ?? throw new ChatRoomDependencyUnavailableException())
+                .GetDirectPartnersAsync(partnerIds, cancellationToken);
+        var onlineByPartner = new Dictionary<long, bool?>();
+        foreach (var partnerId in partnerIds)
+        {
+            onlineByPartner.Add(partnerId, presence is null ? null : await presence.ResolveOnlineAsync(partnerId, cancellationToken));
+        }
+
+        var result = new List<ChatRoomListItem>(rooms.Count);
         foreach (var room in rooms)
         {
-            var members = await ActiveMembers(context, room.Id).ToListAsync(cancellationToken);
-            var mine = members.Single(member => member.UserId == userId);
-            var unread = await context.ChatMessages.LongCountAsync(message => message.ChatRoomId == room.Id
-                && message.Status == "SENT" && message.DeletedAt == null && message.MessageType != "SYSTEM"
-                && message.CreatedAt >= mine.JoinedAt
-                && (message.SenderType == "AI" || (message.SenderType == "USER" && message.SenderUserId.HasValue && message.SenderUserId.Value != userId))
-                && (message.SenderUserId == null || !blocked.Contains(message.SenderUserId.Value))
-                && (mine.LastReadMessageId == null || message.Id > mine.LastReadMessageId), cancellationToken);
+            var members = membersByRoom[room.Id];
+            _ = members.Single(id => id == userId);
+            ChatDirectPartner? partner = null;
+            if (partnerIdsByRoom.TryGetValue(room.Id, out var partnerId))
+            {
+                if (!partners.TryGetValue(partnerId, out partner))
+                {
+                    throw new ChatRoomDependencyUnavailableException();
+                }
+
+                partner = partner with { Online = onlineByPartner[partnerId] };
+            }
+
             result.Add(new(room.Id, room.RoomType, room.SourceType, room.Name, room.Description,
-                room.RoomType == "OPEN" ? null : room.OwnerId, members.Count, unread, room.CreatedAt, room.UpdatedAt,
-                await PartnerAsync(room, userId, members, cancellationToken)));
+                room.RoomType == "OPEN" ? null : room.OwnerId, members.Count, unreadByRoom.GetValueOrDefault(room.Id),
+                room.CreatedAt, room.UpdatedAt, partner));
         }
+
         return result.AsReadOnly();
     }
 
@@ -163,6 +225,7 @@ public sealed class EfChatRoomStore(
         {
             return null;
         }
+
         var partner = members.FirstOrDefault(member => member.UserId != userId);
         if (partner is null)
         {

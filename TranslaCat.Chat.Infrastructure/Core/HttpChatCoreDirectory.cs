@@ -41,10 +41,57 @@ public sealed class HttpChatCoreDirectory(HttpChatCoreClient client) : IChatMess
     public async Task<ChatDirectPartner> GetDirectPartnerAsync(long userId, CancellationToken token)
     {
         var account = await RequiredAsync(userId, token);
-        var profile = account.Profile;
-        var display = HasText(profile?.Nickname) ? profile!.Nickname : Fallback(account);
-        return new(account.UserId, account.PublicId, display, profile?.ProfileImageUrl, profile?.ProfileBackgroundImageUrl,
-            HasText(profile?.Bio) ? profile!.Bio : null, null);
+        return DirectPartner(account);
+    }
+
+    /// <summary>방 목록의 상대 계정을 Core 요청당 최대 100명씩 읽고 응답 ID를 모두 대조한다.</summary>
+    public async Task<IReadOnlyDictionary<long, ChatDirectPartner>> GetDirectPartnersAsync(
+        IReadOnlyList<long> userIds, CancellationToken token)
+    {
+        var distinct = userIds.Distinct().ToArray();
+        if (distinct.Any(id => id <= 0))
+        {
+            throw new ChatCoreUnavailableException();
+        }
+
+        var partners = new Dictionary<long, ChatDirectPartner>();
+        foreach (var batch in distinct.Chunk(100))
+        {
+            // Core가 허용하는 입력 개수 안에서 계정과 누락 ID를 한 번에 받는다.
+            var result = await client.AccountsAsync(batch, [], token);
+            if (result.Accounts is null || result.MissingUserIds is null || result.MissingPublicIds is not { Count: 0 })
+            {
+                throw new ChatCoreUnavailableException();
+            }
+
+            var requested = batch.ToHashSet();
+            var returned = new HashSet<long>();
+            foreach (var account in result.Accounts)
+            {
+                if (!ValidAccount(account) || !requested.Contains(account.UserId) || !returned.Add(account.UserId)
+                    || IsDeleted(account))
+                {
+                    throw new ChatCoreUnavailableException();
+                }
+
+                partners.Add(account.UserId, DirectPartner(account));
+            }
+
+            // 한 ID가 계정과 누락 목록 양쪽에 있거나 어느 쪽에도 없으면 부분 응답을 거절한다.
+            foreach (var missingId in result.MissingUserIds)
+            {
+                if (!requested.Contains(missingId) || !returned.Add(missingId))
+                {
+                    throw new ChatCoreUnavailableException();
+                }
+            }
+            if (returned.Count != requested.Count || result.MissingUserIds.Count != 0)
+            {
+                throw new ChatCoreUnavailableException();
+            }
+        }
+
+        return partners;
     }
 
     public async Task<ChatMembershipUser?> FindByIdAsync(long userId, CancellationToken token)
@@ -148,14 +195,7 @@ public sealed class HttpChatCoreDirectory(HttpChatCoreClient client) : IChatMess
         }
 
         var account = result.Accounts[0];
-        if (account is null
-            || account.UserId <= 0
-            || string.IsNullOrWhiteSpace(account.Email)
-            || string.IsNullOrWhiteSpace(account.PublicId)
-            || account.Summary is null
-            || account.Summary.UserId != account.UserId
-            || account.Summary.PublicId != account.PublicId
-            || account.Summary.Nickname is null
+        if (!ValidAccount(account)
             || (userId is { } expected && account.UserId != expected)
             || (publicId is not null && account.PublicId != publicId))
         {
@@ -163,10 +203,35 @@ public sealed class HttpChatCoreDirectory(HttpChatCoreClient client) : IChatMess
         }
 
         // BE 탈퇴 tombstone은 기존 공유 대화의 표시용일 뿐 신규 초대/친구/멤버 대상으로 채택하지 않는다.
-        if (account.PublicId == "DELETED" && account.Email == "deleted@deleted.invalid")
+        if (IsDeleted(account))
             return null;
 
         return account;
+    }
+
+    private static ChatDirectPartner DirectPartner(ChatCoreAccount account)
+    {
+        var profile = account.Profile;
+        var display = HasText(profile?.Nickname) ? profile!.Nickname : Fallback(account);
+        return new(account.UserId, account.PublicId, display, profile?.ProfileImageUrl, profile?.ProfileBackgroundImageUrl,
+            HasText(profile?.Bio) ? profile!.Bio : null, null);
+    }
+
+    private static bool ValidAccount(ChatCoreAccount? account)
+    {
+        return account is not null
+            && account.UserId > 0
+            && !string.IsNullOrWhiteSpace(account.Email)
+            && !string.IsNullOrWhiteSpace(account.PublicId)
+            && account.Summary is not null
+            && account.Summary.UserId == account.UserId
+            && account.Summary.PublicId == account.PublicId
+            && account.Summary.Nickname is not null;
+    }
+
+    private static bool IsDeleted(ChatCoreAccount account)
+    {
+        return account.PublicId == "DELETED" && account.Email == "deleted@deleted.invalid";
     }
 
     private async Task<ChatCoreRelation> RelationAsync(long requester, long target, CancellationToken token)
