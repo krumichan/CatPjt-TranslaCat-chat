@@ -14,6 +14,8 @@ public sealed class EfChatRoomStore(
     IChatRoomAccountReader? accounts = null,
     ChatPresenceCoordinator? presence = null, IChatContentPolicy? contentPolicy = null) : IChatRoomStore
 {
+    private const int PresenceReadBatchSize = 16;
+
     public async Task<long> CreateOrReuseAsync(long userId, ChatRoomCreateRequest request,
         IReadOnlyList<long?> distinctMembers, DateTime now, CancellationToken cancellationToken)
     {
@@ -100,30 +102,43 @@ public sealed class EfChatRoomStore(
 
     public async Task<ChatRoomView> GetAsync(long userId, long roomId, CancellationToken cancellationToken)
     {
-        await using var context = await contexts.CreateDbContextAsync(cancellationToken);
-        await using var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken);
-        var member = await context.ChatRoomMembers.AsNoTracking().SingleOrDefaultAsync(value => value.ChatRoomId == roomId
-            && value.UserId == userId && value.Active && value.DeletedAt == null, cancellationToken)
-            ?? throw new ChatRoomException("채팅방에 접근할 권한이 없습니다.");
-        var room = await context.ChatRooms.AsNoTracking().SingleAsync(value => value.Id == roomId, cancellationToken);
-        if (!room.Active || room.DeletedAt is not null)
+        ChatRoomEntity room;
+        List<ChatRoomMemberEntity> members;
+        ChatRoomView snapshot;
+
+        // 접근권과 언어 설정을 같은 DB snapshot에서 확인하고 원격 조회 전에 transaction을 닫는다.
+        await using (var context = await contexts.CreateDbContextAsync(cancellationToken))
+        await using (var transaction = await context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancellationToken))
         {
-            throw new ChatRoomException("채팅방을 찾을 수 없습니다.");
+            var member = await context.ChatRoomMembers.AsNoTracking().SingleOrDefaultAsync(value => value.ChatRoomId == roomId
+                && value.UserId == userId && value.Active && value.DeletedAt == null, cancellationToken)
+                ?? throw new ChatRoomException("채팅방에 접근할 권한이 없습니다.");
+            room = await context.ChatRooms.AsNoTracking().SingleAsync(value => value.Id == roomId, cancellationToken);
+            if (!room.Active || room.DeletedAt is not null)
+            {
+                throw new ChatRoomException("채팅방을 찾을 수 없습니다.");
+            }
+
+            members = await ActiveMembers(context, roomId).ToListAsync(cancellationToken);
+            var defaults = await context.UserChatLanguageSettings.AsNoTracking()
+                .SingleOrDefaultAsync(value => value.UserId == userId, cancellationToken);
+            var fallback = defaults is null
+                ? new ChatLanguageResult(ChatLanguageService.SystemDefault, false, "SYSTEM")
+                : new ChatLanguageResult(new(defaults.OriginalLanguageCode, defaults.TranslationLanguageCode,
+                    defaults.ShowOriginal, defaults.ShowTranslation), false, "DEFAULT");
+            var language = ChatLanguageService.ResolveRoom(new(member.Id, member.OriginalLanguageCode,
+                member.TranslationLanguageCode, member.ShowOriginal, member.ShowTranslation), fallback);
+            snapshot = new(room.Id, room.RoomType, room.SourceType, room.Name, room.Description,
+                room.RoomType == "OPEN" ? null : room.OwnerId, members.Count, room.Active,
+                language.Values.OriginalLanguageCode, language.Values.TranslationLanguageCode,
+                language.RoomLanguageSettingApplied, room.CreatedAt, room.UpdatedAt, member.Role, null);
+
+            await transaction.CommitAsync(cancellationToken);
         }
 
-        // 같은 DB snapshot의 회원/언어 설정을 조합한다. OPEN 응답에서는 owner user ID를 숨긴다.
-        var members = await ActiveMembers(context, roomId).ToListAsync(cancellationToken);
-        var defaults = await context.UserChatLanguageSettings.AsNoTracking().SingleOrDefaultAsync(value => value.UserId == userId, cancellationToken);
-        var fallback = defaults is null
-            ? new ChatLanguageResult(ChatLanguageService.SystemDefault, false, "SYSTEM")
-            : new ChatLanguageResult(new(defaults.OriginalLanguageCode, defaults.TranslationLanguageCode, defaults.ShowOriginal, defaults.ShowTranslation), false, "DEFAULT");
-        var language = ChatLanguageService.ResolveRoom(new(member.Id, member.OriginalLanguageCode, member.TranslationLanguageCode,
-            member.ShowOriginal, member.ShowTranslation), fallback);
+        // 원격 Core·Presence 지연은 DB transaction과 connection을 보유하지 않는다.
         var partner = await PartnerAsync(room, userId, members, cancellationToken);
-        return new(room.Id, room.RoomType, room.SourceType, room.Name, room.Description,
-            room.RoomType == "OPEN" ? null : room.OwnerId, members.Count, room.Active,
-            language.Values.OriginalLanguageCode, language.Values.TranslationLanguageCode, language.RoomLanguageSettingApplied,
-            room.CreatedAt, room.UpdatedAt, member.Role, partner);
+        return snapshot with { DirectPartner = partner };
     }
 
     public async Task<IReadOnlyList<ChatRoomListItem>> ListAsync(long userId, CancellationToken cancellationToken)
@@ -185,9 +200,25 @@ public sealed class EfChatRoomStore(
             : await (accounts ?? throw new ChatRoomDependencyUnavailableException())
                 .GetDirectPartnersAsync(partnerIds, cancellationToken);
         var onlineByPartner = new Dictionary<long, bool?>();
-        foreach (var partnerId in partnerIds)
+        if (presence is null)
         {
-            onlineByPartner.Add(partnerId, presence is null ? null : await presence.ResolveOnlineAsync(partnerId, cancellationToken));
+            foreach (var partnerId in partnerIds)
+            {
+                onlineByPartner.Add(partnerId, null);
+            }
+        }
+        else
+        {
+            // 고유 상대만 제한된 수로 동시에 읽고 Redis 실패는 각 상대의 null로 유지한다.
+            foreach (var batch in partnerIds.Chunk(PresenceReadBatchSize))
+            {
+                var states = await Task.WhenAll(batch.Select(async partnerId =>
+                    (PartnerId: partnerId, Online: await presence.ResolveOnlineAsync(partnerId, cancellationToken))));
+                foreach (var state in states)
+                {
+                    onlineByPartner.Add(state.PartnerId, state.Online);
+                }
+            }
         }
 
         var result = new List<ChatRoomListItem>(rooms.Count);
