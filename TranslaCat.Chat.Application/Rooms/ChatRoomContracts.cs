@@ -22,6 +22,19 @@ public interface IChatRoomAccountReader
     Task EnsureUserExistsAsync(long? userId, CancellationToken cancellationToken);
     Task<string> GetAuditIdentityAsync(long userId, CancellationToken cancellationToken);
     Task<ChatDirectPartner> GetDirectPartnerAsync(long userId, CancellationToken cancellationToken);
+
+    /// <summary>중복 제거된 상대 계정의 표시 정보를 반환한다. 운영 adapter는 묶음 조회를 사용한다.</summary>
+    async Task<IReadOnlyDictionary<long, ChatDirectPartner>> GetDirectPartnersAsync(
+        IReadOnlyList<long> userIds, CancellationToken cancellationToken)
+    {
+        var partners = new Dictionary<long, ChatDirectPartner>();
+        foreach (var userId in userIds.Distinct())
+        {
+            partners.Add(userId, await GetDirectPartnerAsync(userId, cancellationToken));
+        }
+
+        return partners;
+    }
 }
 
 public sealed class ChatRoomException(string message, string code = "") : Exception(message)

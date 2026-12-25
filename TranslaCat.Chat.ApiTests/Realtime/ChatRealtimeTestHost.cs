@@ -108,6 +108,9 @@ internal sealed class SyntheticRealtimePorts : IChatIdentityResolver, IChatRealt
     public ConcurrentQueue<(string SessionId, long UserId)> Connected { get; } = new();
     public ConcurrentQueue<(string SessionId, long UserId)> Disconnected { get; } = new();
     public TaskCompletionSource DisconnectObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource RoomAccessEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource RoomAccessRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public long? DelayedRoomAccessUserId { get; set; }
     public bool FailAfterSessionRegistration
     {
         get; set;
@@ -122,14 +125,19 @@ internal sealed class SyntheticRealtimePorts : IChatIdentityResolver, IChatRealt
         return Task.FromResult<ChatResolvedIdentity?>(new(lookup.TokenUserId, lookup.Subject, "ROLE_USER", true));
     }
 
-    public Task ValidateRoomAccessAsync(long userId, long roomId, CancellationToken cancellationToken)
+    public async Task ValidateRoomAccessAsync(long userId, long roomId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (DelayedRoomAccessUserId == userId)
+        {
+            RoomAccessEntered.TrySetResult();
+            await RoomAccessRelease.Task.WaitAsync(cancellationToken);
+        }
+
         if (DeniedUsers.ContainsKey(userId) || roomId != 41)
         {
             throw new UnauthorizedAccessException("Synthetic membership denied.");
         }
-        return Task.CompletedTask;
     }
 
     public Task SendTextAsync(long userId, long roomId, string content, CancellationToken cancellationToken)
@@ -139,6 +147,7 @@ internal sealed class SyntheticRealtimePorts : IChatIdentityResolver, IChatRealt
         {
             throw SendFailure;
         }
+
         Sent.Enqueue((userId, roomId, content));
         return Task.CompletedTask;
     }

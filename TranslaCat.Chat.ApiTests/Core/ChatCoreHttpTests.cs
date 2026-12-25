@@ -83,6 +83,47 @@ public sealed class ChatCoreHttpTests
     }
 
     [Fact]
+    public async Task Direct_partner_batch_deduplicates_ids_and_respects_Core_limit()
+    {
+        // 준비: 101명과 중복 한 명을 요청해 Core의 100명 한도를 넘긴다.
+        await using var host = await CoreHost.StartAsync("batch");
+        var directory = host.Services.GetRequiredService<HttpChatCoreDirectory>();
+        var ids = Enumerable.Range(1, 101).Select(index => (long)index).Append(1).ToArray();
+
+        // 실행
+        var partners = await directory.GetDirectPartnersAsync(ids, default);
+
+        // 검증: 요청은 두 번이고, 각 원본 ID를 한 번씩만 조회한다.
+        Assert.Equal(101, partners.Count);
+        Assert.Equal("user-1", partners[1].DisplayName);
+        Assert.Equal("user-101", partners[101].DisplayName);
+        Assert.Equal(2, host.Requests.Count);
+        Assert.Equal(new[] { 100, 1 }, host.Requests.Select(request =>
+        {
+            using var body = JsonDocument.Parse(request.Body);
+            return body.RootElement.GetProperty("userIds").GetArrayLength();
+        }));
+    }
+
+    [Theory]
+    [InlineData("batch-omitted")]
+    [InlineData("batch-extra")]
+    [InlineData("batch-missing")]
+    public async Task Direct_partner_batch_rejects_incomplete_or_unexpected_accounts(string scenario)
+    {
+        // 준비
+        await using var host = await CoreHost.StartAsync(scenario);
+        var directory = host.Services.GetRequiredService<HttpChatCoreDirectory>();
+
+        // 실행
+        var error = await Record.ExceptionAsync(() => directory.GetDirectPartnersAsync([1, 2], default));
+
+        // 검증: 부분 응답을 조용히 목록에 섞지 않는다.
+        Assert.IsType<ChatCoreUnavailableException>(error);
+        Assert.Single(host.Requests);
+    }
+
+    [Fact]
     public async Task Missing_account_remains_explicit_without_fake_user_or_profile()
     {
         // 준비
@@ -391,6 +432,7 @@ public sealed class ChatCoreHttpTests
                         await context.Response.WriteAsync("{\"relations\":[" + relation + "],\"missingUserIds\":[]}");
                         return;
                     }
+
                     await context.Response.WriteAsJsonAsync(new ChatCoreRelations([new(74, true, false, "FRIEND")], []));
                     return;
                 }
@@ -401,9 +443,30 @@ public sealed class ChatCoreHttpTests
                         await context.Response.WriteAsync("{\"objects\":[null]}");
                         return;
                     }
+
                     await context.Response.WriteAsJsonAsync(new ChatCoreObjectUrls([new(ObjectKey, "https://synthetic.invalid/image.png")]));
                     return;
                 }
+
+                if (scenario.StartsWith("batch", StringComparison.Ordinal))
+                {
+                    using var input = JsonDocument.Parse(memory.ToArray());
+                    var ids = input.RootElement.GetProperty("userIds").EnumerateArray()
+                        .Select(value => value.GetInt64()).ToArray();
+                    var accounts = ids.Select(id => new ChatCoreAccount(id, $"synthetic-{id}@example.invalid", $"user-{id}",
+                        $"public-{id}", null, new(id, $"public-{id}", $"public-{id}", null, null, null))).ToArray();
+                    ChatCoreAccounts result = scenario switch
+                    {
+                        "batch-omitted" => new(accounts.Take(1).ToArray(), [], []),
+                        "batch-extra" => new(accounts.Append(new(999, "extra@example.invalid", "extra", "extra",
+                            null, new(999, "extra", "extra", null, null, null))).ToArray(), [], []),
+                        "batch-missing" => new(accounts.Take(1).ToArray(), [ids[^1]], []),
+                        _ => new(accounts, [], [])
+                    };
+                    await context.Response.WriteAsJsonAsync(result);
+                    return;
+                }
+
                 ChatCoreProfile? profile = scenario == "blank-profile" ? new(" ", null, null, " ") : null;
                 var account = new ChatCoreAccount(Id, "synthetic@example.invalid", " ", "public-large", profile,
                     new(Id, "public-large", "email-prefix", null, null, null));
