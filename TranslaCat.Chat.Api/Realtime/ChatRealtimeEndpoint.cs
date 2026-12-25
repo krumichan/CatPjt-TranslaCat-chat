@@ -175,14 +175,14 @@ public sealed class ChatRealtimeEndpoint(IServiceScopeFactory scopeFactory, Chat
                     {
                         await ValidateAccessAsync(connection.UserId, roomId, cancellationToken);
                     }
-                    if (!connection.Subscriptions.TryAdd(id, new(id, destination)))
+                    if (!broker.Subscribe(connection, new(id, destination)))
                     {
                         throw new ChatStompProtocolException();
                     }
                     break;
                 }
             case "UNSUBSCRIBE":
-                connection.Subscriptions.TryRemove(Required(frame, "id"), out _);
+                broker.Unsubscribe(connection, Required(frame, "id"));
                 break;
             case "SEND":
                 {

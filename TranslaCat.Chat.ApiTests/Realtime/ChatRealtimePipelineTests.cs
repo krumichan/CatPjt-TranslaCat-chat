@@ -109,6 +109,104 @@ public sealed class ChatRealtimePipelineTests
         await member.AssertBarrierAsync("no-unsubscribed-delivery");
     }
 
+    // 한 수신자의 방 접근 검사가 지연되어도 다른 구독자의 이벤트 전달은 시작되는지 확인한다.
+    [Fact]
+    public async Task Slow_room_subscriber_does_not_block_another_connection()
+    {
+        // 준비
+        await using var host = await ChatRealtimeTestHost.StartAsync();
+        using var fast = await host.ConnectAsync(73);
+        using var slow = await host.ConnectAsync(74);
+        await fast.SubscribeAsync("room", "/topic/chat/rooms/41");
+        await slow.SubscribeAsync("room", "/topic/chat/rooms/41");
+        host.Ports.DelayedRoomAccessUserId = 74;
+
+        // 실행: 느린 연결의 권한 검사가 대기하는 동안 다른 연결의 메시지를 받는다.
+        var publishing = host.Broker.PublishRoomAsync(41, "{\"messageId\":201}");
+        try
+        {
+            await host.Ports.RoomAccessEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var delivered = await fast.ReceiveAsync();
+
+            // 검증
+            Assert.Contains("\"messageId\":201", delivered);
+            Assert.False(publishing.IsCompleted);
+        }
+        finally
+        {
+            host.Ports.RoomAccessRelease.TrySetResult();
+        }
+
+        await publishing;
+        Assert.Contains("\"messageId\":201", await slow.ReceiveAsync());
+    }
+
+    // 같은 연결에 대기 중인 두 이벤트가 권한 검사 지연 이후에도 게시 순서대로 도착하는지 확인한다.
+    [Fact]
+    public async Task Queued_room_events_keep_order_for_one_connection()
+    {
+        // 준비
+        await using var host = await ChatRealtimeTestHost.StartAsync();
+        using var receiver = await host.ConnectAsync(74);
+        await receiver.SubscribeAsync("room", "/topic/chat/rooms/41");
+        host.Ports.DelayedRoomAccessUserId = 74;
+
+        // 실행: 첫 이벤트가 수신 준비 중일 때 두 번째를 게시한다.
+        var first = host.Broker.PublishRoomAsync(41, "{\"messageId\":301}");
+        try
+        {
+            await host.Ports.RoomAccessEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var second = host.Broker.PublishRoomAsync(41, "{\"messageId\":302}");
+            host.Ports.RoomAccessRelease.TrySetResult();
+            await Task.WhenAll(first, second);
+
+            // 검증
+            Assert.Contains("\"messageId\":301", await receiver.ReceiveAsync());
+            Assert.Contains("\"messageId\":302", await receiver.ReceiveAsync());
+        }
+        finally
+        {
+            host.Ports.RoomAccessRelease.TrySetResult();
+        }
+    }
+
+    // 중간 게시의 호출자가 취소되어도 다음 게시가 앞선 대기 메시지를 추월하지 않는지 확인한다.
+    [Fact]
+    public async Task Cancelled_queued_room_event_keeps_later_events_behind_previous_delivery()
+    {
+        // 준비: 첫 메시지의 전송 직전 권한 검사를 막고 같은 연결에 네 메시지를 예약한다.
+        await using var host = await ChatRealtimeTestHost.StartAsync();
+        using var receiver = await host.ConnectAsync(74);
+        await receiver.SubscribeAsync("room", "/topic/chat/rooms/41");
+        host.Ports.DelayedRoomAccessUserId = 74;
+        using var cancelledCall = new CancellationTokenSource();
+
+        var first = host.Broker.PublishRoomAsync(41, "{\"messageId\":401}");
+        try
+        {
+            await host.Ports.RoomAccessEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var second = host.Broker.PublishRoomAsync(41, "{\"messageId\":402}");
+            var cancelled = host.Broker.PublishRoomAsync(41, "{\"messageId\":403}", cancelledCall.Token);
+            cancelledCall.Cancel();
+            var fourth = host.Broker.PublishRoomAsync(41, "{\"messageId\":404}");
+
+            // 실행: 첫 메시지를 재개한 뒤 취소된 세 번째 게시와 나머지 전달을 끝낸다.
+            host.Ports.RoomAccessRelease.TrySetResult();
+            await Task.WhenAll(first, second, fourth);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+
+            // 검증: 두 번째를 먼저 받고 취소된 메시지 없이 네 번째가 도착한다.
+            Assert.Contains("\"messageId\":401", await receiver.ReceiveAsync());
+            Assert.Contains("\"messageId\":402", await receiver.ReceiveAsync());
+            Assert.Contains("\"messageId\":404", await receiver.ReceiveAsync());
+            await receiver.AssertBarrierAsync("cancelled-message-not-delivered");
+        }
+        finally
+        {
+            host.Ports.RoomAccessRelease.TrySetResult();
+        }
+    }
+
     // 개인 큐를 계정별로 분리하고 방 접근권을 잃은 계정에도 자신의 퇴장 알림은 전송하는지 확인한다.
     [Fact]
     public async Task User_queues_isolate_accounts_and_keep_private_removal_notice_after_membership_ends()
