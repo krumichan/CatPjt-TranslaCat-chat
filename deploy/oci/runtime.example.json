@@ -21,6 +21,7 @@
     "migration_username": "translacat_chat_migrator",
     "migration_password": "REPLACE_MIGRATION_DB_PASSWORD"
   },
+  "chat_ai_enabled": true,
   "ai_url": "https://161.33.34.50:8443",
   "ai_api_key": "REPLACE_AI_KEY_MATCHING_AI_SERVER",
   "mysql_ca_pem": "FILLED_BY_COMPLETE_RUNTIME_CONFIG_TOOL",

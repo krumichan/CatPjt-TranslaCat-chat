@@ -3,6 +3,7 @@ using TranslaCat.Chat.Infrastructure.Push;
 using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 using TranslaCat.Chat.Api.Authentication;
+using TranslaCat.Chat.Api.Configuration;
 using TranslaCat.Chat.Api.ServiceAuthentication;
 using TranslaCat.Chat.Application.AiManagement;
 using TranslaCat.Chat.Application.Membership;
@@ -101,7 +102,9 @@ public static class ChatReadiness
         // 이미지 업무가 사용하는 바로 그 URL storage가 upload/delete도 지원하는지 확인한다.
         var imageUploadsConfigured = openStorage is IChatProfileImageObjectStore
             && aiStorage is IChatProfileImageObjectStore;
-        var messageConfigured = profilesConfigured && translationConfigured && aiConfigured;
+        var aiExecutionDisabled = ChatConfiguration.IsAiExecutionDisabled(
+            services.GetRequiredService<IConfiguration>());
+        var messageConfigured = profilesConfigured && (aiExecutionDisabled || translationConfigured && aiConfigured);
         var ready = readReady && presenceReady && messageConfigured && roomAccountsConfigured
             && membershipDirectoryConfigured && memberProfilesConfigured && notificationProfilesConfigured
             && openStorageConfigured && aiStorageConfigured && imageUploadsConfigured;
@@ -130,9 +133,9 @@ public static class ChatReadiness
             openStorage = openStorageConfigured ? "CONFIGURED_NOT_PROBED" : "NOT_CONFIGURED",
             aiStorage = aiStorageConfigured ? "CONFIGURED_NOT_PROBED" : "NOT_CONFIGURED",
             imageUploads = imageUploadsConfigured ? "CONFIGURED_NOT_PROBED" : "NOT_CONFIGURED",
-            translation = translationConfigured ? "CONFIGURED_NOT_PROBED" : "NOT_CONFIGURED",
+            translation = aiExecutionDisabled ? "DISABLED" : translationConfigured ? "CONFIGURED_NOT_PROBED" : "NOT_CONFIGURED",
             push = services.GetService<ChatPushOptions>()?.Enabled == true ? "CONFIGURED_NOT_PROBED" : "DISABLED",
-            ai = aiConfigured ? "CONFIGURED_NOT_PROBED" : "NOT_CONFIGURED"
+            ai = aiExecutionDisabled ? "DISABLED" : aiConfigured ? "CONFIGURED_NOT_PROBED" : "NOT_CONFIGURED"
         }, statusCode: ready ? 200 : 503);
     }
 

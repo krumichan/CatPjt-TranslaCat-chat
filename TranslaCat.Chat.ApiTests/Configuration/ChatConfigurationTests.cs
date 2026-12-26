@@ -13,6 +13,58 @@ public sealed class ConfigurationEnvironmentCollection;
 [Collection("Configuration environment")]
 public sealed class ChatConfigurationTests
 {
+    // 비활성은 명시적인 boolean false에서만 적용하며 기본 활성 계약을 바꾸지 않는다.
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("true", false)]
+    [InlineData("false", true)]
+    public void AI_execution_switch_requires_an_explicit_false_value(string? value, bool disabled)
+    {
+        // 준비
+        var configuration = new ConfigurationManager();
+        configuration["Chat:AiExecution:Enabled"] = value;
+
+        // 실행 / 검증
+        Assert.Equal(disabled, ChatConfiguration.IsAiExecutionDisabled(configuration));
+    }
+
+    // 자격을 빼고 두 AI 소비자를 끈 유효한 운영 설정은 시작 검증에서 수용한다.
+    [Fact]
+    public void Explicitly_disabled_AI_execution_accepts_missing_endpoint_and_key()
+    {
+        // 준비
+        var configuration = new ConfigurationManager();
+        configuration["Chat:AiExecution:Enabled"] = "false";
+        configuration["Chat:Ai:Enabled"] = "false";
+        configuration["Chat:Translation:Enabled"] = "false";
+
+        // 실행 / 검증
+        Assert.Null(Record.Exception(() => ChatConfiguration.Validate(configuration, "Production")));
+    }
+
+    // 잘못된 비활성 플래그와 남아 있는 AI 설정을 조용히 무시하지 않는다.
+    [Theory]
+    [InlineData("invalid", null)]
+    [InlineData("false", "Chat:Ai:Enabled")]
+    [InlineData("false", "Chat:Translation:AiBaseUri")]
+    [InlineData("false", "Chat:Ai:ApiKey")]
+    public void Disabled_AI_execution_rejects_invalid_or_active_settings(string value, string? leftover)
+    {
+        // 준비
+        var configuration = new ConfigurationManager();
+        configuration["Chat:AiExecution:Enabled"] = value;
+        if (leftover is not null)
+        {
+            configuration[leftover] = leftover.EndsWith("Enabled", StringComparison.Ordinal) ? "true"
+                : leftover.EndsWith("AiBaseUri", StringComparison.Ordinal) ? "https://ai.example.invalid"
+                : "private-fixture-marker";
+        }
+
+        // 실행 / 검증: 실제 자격값은 오류에 포함하지 않는다.
+        var error = Assert.Throws<InvalidOperationException>(() => ChatConfiguration.Validate(configuration, "Production"));
+        Assert.DoesNotContain("private-fixture-marker", error.ToString());
+    }
+
     [Theory]
     [InlineData("Chat:Ai:ApiKeyFile_FILE")]
     [InlineData("Chat:Database:Password_FILE")]

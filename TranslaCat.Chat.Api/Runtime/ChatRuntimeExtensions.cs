@@ -50,7 +50,8 @@ public static class ChatRuntimeExtensions
         var realtime = configuration.GetSection("Chat:Realtime").Get<ChatRealtimeOptions>() ?? new();
         realtime.Validate();
         services.Replace(ServiceDescriptor.Singleton(realtime));
-        services.AddChatMessageHttp();
+        // AI 실행을 명시적으로 끈 배포는 메시지 저장에 AI 작업을 묶지 않는다.
+        services.AddChatMessageHttp(!ChatConfiguration.IsAiExecutionDisabled(configuration));
         services.AddChatLanguageHttp();
         services.AddChatNotificationHttp();
         services.AddChatNotificationPreferenceHttp();

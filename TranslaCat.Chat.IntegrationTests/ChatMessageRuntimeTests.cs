@@ -73,6 +73,41 @@ public sealed class ChatMessageRuntimeTests(ChatMySqlFixture fixture)
         Assert.Equal(second.GetProperty("id").GetInt64(), Assert.Single(historyBody.RootElement.GetProperty("body").GetProperty("messages").EnumerateArray()).GetProperty("id").GetInt64());
     }
 
+    // AI 실행을 명시적으로 끈 호스트에서도 GROUP 메시지는 실제 HTTP·EF·Redis 경로로 전송된다.
+    [Fact]
+    public async Task Disabled_AI_execution_preserves_group_message_without_translation_or_AI_intents()
+    {
+        // 준비: 원래 번역·AI 의도가 생성될 GROUP 방과 분리된 Redis 네임스페이스를 사용한다.
+        var room = await fixture.SeedReadRoomAsync("GROUP");
+        var prefix = "translacat:chat:test:" + Environment.GetEnvironmentVariable("CHAT_TEST_RUN_ID")
+            + ":ai-disabled:" + Guid.NewGuid().ToString("N");
+        await using var host = await ChatRuntimeTestHost.StartAsync(fixture, prefix, configure: Profiles,
+            configureSettings: settings =>
+            {
+                settings["Chat:AiExecution:Enabled"] = "false";
+                settings["Chat:Ai:Enabled"] = "false";
+                settings["Chat:Translation:Enabled"] = "false";
+            });
+
+        // 실행
+        using var request = Request(host, room.UserId, HttpMethod.Post,
+            $"/api/v1/chat/rooms/{room.RoomId}/messages", "{\"content\":\"AI 없이 전송\"}");
+        using var response = await host.Client.SendAsync(request);
+        using var readiness = await host.Client.GetAsync("/api/ready");
+        using var status = JsonDocument.Parse(await readiness.Content.ReadAsStringAsync());
+
+        // 검증: 전체 준비 판정과 별개로 일반 메시지 기능은 구성되며 AI 두 기능은 명시적으로 꺼진다.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("DISABLED", status.RootElement.GetProperty("ai").GetString());
+        Assert.Equal("DISABLED", status.RootElement.GetProperty("translation").GetString());
+        Assert.Equal("CONFIGURED_NOT_PROBED", status.RootElement.GetProperty("messages").GetString());
+        await using var database = await fixture.Contexts.CreateDbContextAsync();
+        var created = await database.ChatMessages.SingleAsync(message =>
+            message.ChatRoomId == room.RoomId && message.Content == "AI 없이 전송");
+        Assert.Equal(0, await database.ChatMessageTranslations.CountAsync(translation =>
+            translation.ChatMessageId == created.Id));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
