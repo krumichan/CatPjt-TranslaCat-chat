@@ -48,7 +48,8 @@ public sealed class ChatRuntimeTestHost : IAsyncDisposable
     /// </summary>
     public static async Task<ChatRuntimeTestHost> StartAsync(ChatMySqlFixture fixture, string redisNamespace,
         bool identityConfigured = true, bool databaseConfigured = true, bool redisConfigured = true,
-        Action<IServiceCollection>? configure = null)
+        Action<IServiceCollection>? configure = null,
+        Action<ConfigurationManager>? configureSettings = null)
     {
         var key = RandomNumberGenerator.GetBytes(32);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
@@ -73,6 +74,7 @@ public sealed class ChatRuntimeTestHost : IAsyncDisposable
 
         // 테스트 설정을 먼저 적용한 뒤 HTTP와 런타임을 등록해 테스트용 연결과 옵션을 사용하게 한다.
         builder.Configuration.AddInMemoryCollection(settings);
+        configureSettings?.Invoke(builder.Configuration);
         builder.Services.AddChatReadHttp();
         builder.Services.AddChatRuntime(builder.Configuration);
         if (databaseConfigured)

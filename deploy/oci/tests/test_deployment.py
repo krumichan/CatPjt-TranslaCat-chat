@@ -1,7 +1,7 @@
 """Offline contract tests: never contact OCI/MySQL/Redis/GitHub or a real Docker daemon."""
 import base64, copy, hashlib, importlib.util, json, os, subprocess, tempfile, unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('deployment',HERE/'deploy.py')
@@ -28,6 +28,54 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises((d.DeployError,ValueError)): d.validate(c,service)
     def test_valid_ll(self): self.assertEqual(d.validate(config(),'ll')['service'],'ll')
     def test_valid_chat(self): self.assertEqual(d.validate(config('chat'),'chat')['service'],'chat')
+    # CHAT만 명시적으로 AI를 끈 경우 주소·키 없이도 설정과 비AI 런타임 자격을 생성한다.
+    def test_chat_disabled_ai_omits_endpoint_key_and_workers(self):
+        # 준비
+        c=config('chat');c['chat_ai_enabled']=False
+        del c['ai_url'];del c['ai_api_key']
+
+        # 실행
+        d.validate(c,'chat')
+        with tempfile.TemporaryDirectory() as td,patch.object(d.os,'geteuid',return_value=1000):
+            runtime=d.materialize(c,Path(td))
+            migration=d.materialize(c,Path(td),True)
+
+            # 검증: 인증·저장·Redis는 남고 AI 주소·키와 작업자만 제거된다.
+            env=(runtime/'runtime.env').read_text()
+            self.assertIn('Chat__AiExecution__Enabled=false',env)
+            self.assertIn('Chat__Ai__Enabled=false',env)
+            self.assertIn('Chat__Translation__Enabled=false',env)
+            self.assertNotIn('AiBaseUri',env)
+            self.assertNotIn('ApiKey_FILE',env)
+            self.assertFalse((runtime/'ai_key').exists())
+            self.assertTrue((runtime/'user_jwt').exists())
+            self.assertTrue((runtime/'redis_password').exists())
+            self.assertEqual((migration/'runtime.env').read_text(),'TZ=UTC\n')
+
+    # 기본 활성 계약은 유지하고 누락·문자열형 비활성·잔류 키를 정확한 이유로 거부한다.
+    def test_chat_ai_disabled_requires_explicit_boolean_and_no_credentials(self):
+        # 준비 / 실행 / 검증
+        for change,reason in (
+            (lambda c:c.pop('ai_url'),'ai_url'),
+            (lambda c:c.pop('ai_api_key'),'ai_api_key'),
+            (lambda c:c.update(chat_ai_enabled='false'),'CHAT_AI_ENABLED_BOOLEAN_REQUIRED'),
+            (lambda c:c.update(chat_ai_enabled=False),'CHAT_AI_DISABLED_CREDENTIALS_MUST_BE_ABSENT')):
+            with self.subTest(reason=reason):
+                c=config('chat');change(c)
+                with self.assertRaises((d.DeployError,KeyError)) as raised:
+                    d.validate(c,'chat')
+                self.assertIn(reason,str(raised.exception))
+
+    # LL은 CHAT 전용 비활성 설정이 있어도 기존 AI 주소·키 계약을 계속 검사한다.
+    def test_ll_ai_credentials_remain_required(self):
+        # 준비
+        c=config('ll');c['chat_ai_enabled']=False
+        del c['ai_api_key']
+
+        # 실행 / 검증
+        with self.assertRaises(KeyError):
+            d.validate(c,'ll')
+    # 별도 네이티브 주소가 유효할 때 웹 origin과 함께 보존되는지 확인한다.
     def test_valid_chat_optional_native_origin(self):
         # 준비 / 실행: 기존 웹 origin은 그대로 두고 합성 HTTPS IP origin 하나만 추가한다.
         c=config('chat'); c['native_origin']='https://198.51.100.20'
@@ -127,6 +175,59 @@ class ValidationTests(unittest.TestCase):
 
                 # 검증
                 self.assertEqual((before/'runtime.env').read_bytes(),(after/'runtime.env').read_bytes())
+
+class ExternalPreflightTests(unittest.TestCase):
+    # AI 소켓이 닫혀 있어도 CHAT은 필수 인증 상대인 BE의 TLS만 확인한다.
+    def test_chat_ai_outage_does_not_block_be_tls_preflight(self):
+        # 준비: AI를 호출하면 실패시키고 BE의 합성 TLS 연결만 허용한다.
+        c = config('chat')
+        ai_host = d.urlparse(c['ai_url']).hostname
+        be_host = d.urlparse(c['be_url']).hostname
+
+        def connect_only_be(address, timeout):
+            if address[0] == ai_host:
+                raise OSError('synthetic AI listener outage')
+            return MagicMock()
+
+        with patch.object(d.ssl, 'create_default_context') as tls, \
+                patch('socket.create_connection', side_effect=connect_only_be) as connect:
+            # 실행
+            d.external_preflight(c, Path('/synthetic/config'))
+
+            # 검증: BE의 호스트·포트와 CA 검증을 유지하며 AI 소켓은 열지 않는다.
+            connect.assert_called_once_with((be_host, 8443), timeout=8)
+            tls.assert_called_once_with(cafile='/synthetic/config/ca-bundle.pem')
+            tls.return_value.wrap_socket.assert_called_once()
+            self.assertEqual(tls.return_value.wrap_socket.call_args.kwargs['server_hostname'], be_host)
+
+    # BE 인증 상대가 닫힌 경우에는 CHAT의 사전 검사를 계속 거절한다.
+    def test_chat_be_outage_still_blocks_preflight(self):
+        # 준비
+        c = config('chat')
+        with patch.object(d.ssl, 'create_default_context'), \
+                patch('socket.create_connection', side_effect=OSError('synthetic BE listener outage')) as connect:
+            # 실행
+            with self.assertRaises(d.DeployError) as raised:
+                d.external_preflight(c, Path('/synthetic/config'))
+
+            # 검증
+            self.assertEqual(str(raised.exception), 'REMOTE_HTTPS_PREFLIGHT_FAILED:be_url')
+            connect.assert_called_once()
+
+    # 같은 배포 도구의 LL 서비스는 기존 AI 선행 검사 계약을 유지한다.
+    def test_ll_ai_tls_preflight_is_unchanged(self):
+        # 준비
+        c = config('ll')
+        ai_host = d.urlparse(c['ai_url']).hostname
+        with patch.object(d.ssl, 'create_default_context') as tls, \
+                patch('socket.create_connection', return_value=MagicMock()) as connect:
+            # 실행
+            d.external_preflight(c, Path('/synthetic/config'))
+
+            # 검증
+            connect.assert_called_once_with((ai_host, 8443), timeout=8)
+            self.assertEqual(tls.return_value.wrap_socket.call_args.kwargs['server_hostname'], ai_host)
+
 
 class RedisTests(unittest.TestCase):
     def existing(self,running=True):

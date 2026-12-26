@@ -72,6 +72,20 @@ public static class ChatConfiguration
         ValidateEnvironment(environmentName, null);
         ChatOutboundConfiguration.Validate(configuration, environmentName);
 
+        // 명시적으로 끈 실행 경로에 주소나 키가 남아 있으면 설정 누락을 비활성으로 위장할 수 없다.
+        if (IsAiExecutionDisabled(configuration))
+        {
+            var ai = configuration.GetSection("Chat:Ai").Get<TranslaCat.Chat.Application.Ai.ChatAiOptions>() ?? new();
+            var translation = configuration.GetSection("Chat:Translation")
+                .Get<TranslaCat.Chat.Application.Translation.ChatTranslationOptions>() ?? new();
+            if (ai.Enabled || ai.AiBaseUri is not null || ai.ApiKey is not null
+                || translation.Enabled || translation.AiBaseUri is not null || translation.ApiKey is not null)
+            {
+                throw new InvalidOperationException("Disabled Chat AI execution must not have active AI or translation settings.");
+            }
+        }
+
+        // 사용자 토큰 검증과 서비스 간 자격을 분리해, 두 기능을 서로 다른 조건으로 검사한다.
         var jwt = configuration.GetSection(ChatJwtOptions.SectionName).Get<ChatJwtOptions>() ?? new();
         if (jwt.Enabled && !HasUserSigningKey(jwt.Base64SigningKey))
         {
@@ -129,6 +143,23 @@ public static class ChatConfiguration
         {
             throw new InvalidOperationException("Test configuration is not allowed in Production.");
         }
+    }
+
+    /// <summary>명시적인 AI 실행 비활성 설정을 확인한다. 설정이 없으면 기존 활성 계약을 유지한다.</summary>
+    public static bool IsAiExecutionDisabled(IConfiguration configuration)
+    {
+        var raw = configuration["Chat:AiExecution:Enabled"];
+        if (raw is null)
+        {
+            return false;
+        }
+
+        if (!bool.TryParse(raw, out var enabled))
+        {
+            throw new InvalidOperationException("Chat AI execution flag must be boolean.");
+        }
+
+        return !enabled;
     }
 
     // 앞뒤 공백을 제거한 값의 고정 길이 해시를 비교한다. 예외나 로그에 비교 대상 원문을 넣지 않는다.

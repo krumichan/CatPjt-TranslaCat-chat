@@ -4,7 +4,8 @@ namespace TranslaCat.Chat.Application.Messaging;
 
 public sealed partial class ChatMessageService(
     IChatMessageTransaction transaction,
-    Func<DateTime> readClock) : IChatRealtimeMessageSender
+    Func<DateTime> readClock,
+    bool aiExecutionEnabled = true) : IChatRealtimeMessageSender
 {
     public async Task SendTextAsync(long userId, long roomId, string content, CancellationToken cancellationToken)
     {
@@ -30,8 +31,10 @@ public sealed partial class ChatMessageService(
         {
             // 동일 service를 REST와 STOMP에서 사용하며 저장 전에 접근과 OPEN 종료 상태를 확인한다.
             var member = await session.GetMemberAsync(userId, roomId, true, token);
-            var languages = await session.ResolveLanguagesAsync(member, token);
-            var targets = SelectTranslationLanguages(languages);
+            // 명시적 비활성에서는 AI용 언어 조회와 번역 행·작업을 만들지 않는다.
+            var targets = aiExecutionEnabled
+                ? SelectTranslationLanguages(await session.ResolveLanguagesAsync(member, token))
+                : Array.Empty<string>();
             var createdAt = readClock();
             var creation = await session.InsertTextAsync(member, normalized, targets, createdAt, token);
             var presented = (await session.PresentAsync(member, [creation.Message], token)).Single();
@@ -49,7 +52,7 @@ public sealed partial class ChatMessageService(
                     Array.AsReadOnly(creation.TranslationIds.ToArray())));
             }
 
-            if (member.RoomType is "GROUP" or "OPEN")
+            if (aiExecutionEnabled && member.RoomType is ("GROUP" or "OPEN"))
             {
                 session.RegisterAfterCommit(new ChatHumanMessageRecordedIntent(response.Id, roomId, response.CreatedAt));
                 session.RegisterAfterCommit(new ChatAiTriggerRequestedIntent(response.Id));

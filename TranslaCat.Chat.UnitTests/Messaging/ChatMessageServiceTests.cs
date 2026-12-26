@@ -35,6 +35,29 @@ public sealed class ChatMessageServiceTests
             value => Assert.Equal(result.Id, Assert.IsType<ChatAiTriggerRequestedIntent>(value).MessageId));
     }
 
+    // 명시적으로 AI 실행을 끈 방에서도 일반 메시지를 저장하되 번역 행과 AI 작업 의도는 만들지 않는다.
+    [Theory]
+    [InlineData("GROUP")]
+    [InlineData("OPEN")]
+    public async Task Disabled_AI_execution_keeps_message_delivery_without_AI_or_translation(string roomType)
+    {
+        // 준비: 번역 언어와 AI 트리거가 원래 생성되는 방을 사용한다.
+        var transaction = new ControlledMessageTransaction { Languages = new("ko", ["ja"]) };
+        transaction.Member = transaction.Member with { RoomType = roomType };
+        var service = new ChatMessageService(transaction, () => Now, aiExecutionEnabled: false);
+
+        // 실행
+        var created = await service.CreateTextAsync(11, 19, "합성 메시지");
+
+        // 검증: 권한·저장·실시간 게시를 유지하며 외부 AI에 의존하는 의도는 없다.
+        Assert.Equal([(11L, 19L, true)], transaction.AccessCalls);
+        Assert.Equal("합성 메시지", transaction.SavedContent);
+        Assert.Empty(transaction.SavedLanguages);
+        Assert.Equal(0, transaction.ClockIndependentLanguageCalls);
+        Assert.Collection(transaction.Delivered,
+            intent => Assert.Equal(created, Assert.IsType<ChatMessageCreatedIntent>(intent).Message));
+    }
+
     // 번역할 언어가 없으면 번역 이벤트를 추가하지 않고, 방 유형에 따라 AI·기록 이벤트는 별도 조건으로 결정한다.
     [Theory]
     [InlineData("DIRECT", 1)]

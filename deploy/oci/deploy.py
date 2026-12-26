@@ -160,8 +160,14 @@ def validate(c, service):
     origin(c['public_url'],'public_url')
     need(urlparse(c['public_url']).port==8443,'PUBLIC_HTTPS_PORT_MUST_BE_8443')
     need(Path('/usr/share/zoneinfo',c['timezone']).is_file() and '..' not in c['timezone'],'TIMEZONE_INVALID')
-    origin(c['ai_url'],'ai_url'); one_line(c['ai_api_key'],'ai_api_key')
-    need(c['ai_api_key'].isascii() and not any(c.isspace() for c in c['ai_api_key']),'AI_KEY_HEADER_FORMAT')
+    # CHAT은 명시적으로 AI 실행을 끈 경우에만 주소·키를 생략한다. LL과 기존 CHAT 기본값은 활성 상태다.
+    ai_enabled = c.get('chat_ai_enabled',True) if service=='chat' else True
+    need(type(ai_enabled) is bool,'CHAT_AI_ENABLED_BOOLEAN_REQUIRED')
+    if ai_enabled:
+        origin(c['ai_url'],'ai_url'); one_line(c['ai_api_key'],'ai_api_key')
+        need(c['ai_api_key'].isascii() and not any(c.isspace() for c in c['ai_api_key']),'AI_KEY_HEADER_FORMAT')
+    else:
+        need('ai_url' not in c and 'ai_api_key' not in c,'CHAT_AI_DISABLED_CREDENTIALS_MUST_BE_ABSENT')
     need(isinstance(c['allow_app_rollback_after_migration'],bool),'ROLLBACK_POLICY_REQUIRED')
     for k in ('mysql_ca_pem','service_ca_pem'):
         need(isinstance(c[k],str) and c[k].count('-----BEGIN CERTIFICATE-----')==1 and
@@ -178,7 +184,7 @@ def validate(c, service):
         mobile_push(c)
         chat_safety(c)
         vals=[signing(c[k],k) for k in ('user_jwt_key_base64','ingress_key_base64','identity_key_base64')]
-        need(len(set(vals))==3 and c['ai_api_key'] not in vals,'DIRECTION_KEYS_MUST_DIFFER')
+        need(len(set(vals))==3 and (not ai_enabled or c['ai_api_key'] not in vals),'DIRECTION_KEYS_MUST_DIFFER')
         redis=c['redis']; one_line(redis['container_name'],'redis.container_name'); one_line(redis['network'],'redis.network')
         for k in ('container_name','network'): need(re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}',redis[k]) is not None,'REDIS_NAME')
         need(re.fullmatch('[0-9a-fA-F]{64}',redis['password']) is not None,'REDIS_PASSWORD_64_HEX_REQUIRED')
@@ -244,8 +250,10 @@ def materialize(c, release, migrate=False):
     else:
         write(dst/'db_connection',connection(c,migrate))
         if not migrate:
-            for file,k in [('user_jwt','user_jwt_key_base64'),('ingress_jwt','ingress_key_base64'),('identity_jwt','identity_key_base64'),('ai_key','ai_api_key')]:
+            for file,k in [('user_jwt','user_jwt_key_base64'),('ingress_jwt','ingress_key_base64'),('identity_jwt','identity_key_base64')]:
                 write(dst/file,c[k])
+            if c.get('chat_ai_enabled',True):
+                write(dst/'ai_key',c['ai_api_key'])
             write(dst/'redis_password',c['redis']['password'])
             env.update({
                 'AllowedHosts':'localhost;127.0.0.1;'+urlparse(c['public_url']).hostname,
@@ -275,8 +283,13 @@ def materialize(c, release, migrate=False):
                 stem='Chat__'+section+'__';env.update({stem+'Enabled':'true',stem+'BaseUrl':c['be_url'],stem+'TimeoutSeconds':'5',
                     stem+'ServiceAuthentication__Issuer':'translacat-chat',stem+'ServiceAuthentication__Audience':'translacat-be',
                     stem+'ServiceAuthentication__Service':'translacat-chat',stem+'ServiceAuthentication__Base64SigningKey_FILE':'/run/config/identity_jwt'})
+            # 비활성 릴리스는 두 AI 소비자의 작업자와 자격 파일을 모두 끈다. 기존 활성 기본값은 유지한다.
+            ai_enabled=c.get('chat_ai_enabled',True)
+            env['Chat__AiExecution__Enabled']='true' if ai_enabled else 'false'
             for section in ('Ai','Translation'):
-                stem='Chat__'+section+'__';env.update({stem+'Enabled':'true',stem+'AiBaseUri':c['ai_url'],stem+'ApiKey_FILE':'/run/config/ai_key'})
+                stem='Chat__'+section+'__';env[stem+'Enabled']='true' if ai_enabled else 'false'
+                if ai_enabled:
+                    env.update({stem+'AiBaseUri':c['ai_url'],stem+'ApiKey_FILE':'/run/config/ai_key'})
 
     # 서비스별 환경을 모두 조립한 뒤 한 줄씩 검증하고 파일을 완성한다.
     write(dst/'runtime.env',env_text(env))
@@ -422,11 +435,12 @@ def assert_vm_role(c):
     except Exception: raise DeployError('VM_IDENTITY_CHECK_FAILED') from None
     need(c['expected_vm_private_ip'] in ips,'VM_ROLE_PRIVATE_IP_MISMATCH')
 
-# 구성한 외부 HTTPS 서비스의 소켓과 CA 검증을 확인한다. API 키가 필요한 업무 요청을 보내지 않는다.
+# 인증에 필요한 HTTPS 상대의 소켓과 CA 검증을 확인한다. AI 실행 경로는 기동 조건으로 삼지 않는다.
 def external_preflight(c, cfg):
-    # TLS and remote listener proof only. Authentication/business calls remain a separate E2E gate.
+    # CHAT은 사용자 신원·권한의 소유자인 BE만 선행 확인한다. AI 장애는 독립된 발화·번역 작업에서 처리한다.
+    # LL의 기존 AI 사전 확인은 이 CHAT 변경 범위에서 유지한다. 업무 인증 요청은 별도 E2E 단계다.
     ca=ssl.create_default_context(cafile=str(cfg/'ca-bundle.pem'))
-    for key in ('ai_url', *(['be_url'] if c['service']=='chat' else [])):
+    for key in (('be_url',) if c['service']=='chat' else ('ai_url',)):
         u=urlparse(c[key]); import socket
         try:
             with socket.create_connection((u.hostname,u.port or 443),timeout=8) as sock:
